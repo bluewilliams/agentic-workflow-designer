@@ -17496,7 +17496,7 @@ describe('Unified dropdowns (enhanceSelect: the custom-select skin over native s
     resetState();
   });
   it('wraps every native select at boot: the hidden native stays authoritative inside a custom-select wrapper', () => {
-    ['appSourceAccess', 'customAgentType', 'customAgentModel'].forEach(id => {
+    ['appSourceAccess', 'telemetrySink', 'customAgentType', 'customAgentModel'].forEach(id => {
       const sel = win.document.getElementById(id);
       const wrap = sel.closest('.custom-select.enhanced-select');
       expect(!!wrap).toBe(true);
@@ -17505,6 +17505,32 @@ describe('Unified dropdowns (enhanceSelect: the custom-select skin over native s
       expect(!!wrap.querySelector('.custom-select-trigger[role="combobox"]')).toBe(true);
       expect(!!wrap.querySelector('.custom-select-options[role="listbox"]')).toBe(true);
     });
+  });
+  it('no select in the page is left with the native look: a new dropdown without the house skin fails here', () => {
+    const bare = Array.from(win.document.querySelectorAll('select')).filter(sel => !sel.closest('.enhanced-select')).map(sel => sel.id || sel.className || 'unnamed');
+    expect(bare.join(',')).toBe('');
+  });
+  it('the telemetry sink dropdown sets the sink when a skin option is clicked, and shows the MCP tool field', () => {
+    const sel = win.document.getElementById('telemetrySink'), wrap = sel.closest('.enhanced-select'), trigger = wrap.querySelector('.custom-select-trigger');
+    try {
+      win.state.telemetryEnabled = true; win.state.telemetrySink = 'otlp'; win.renderTelemetryFields();
+      expect(trigger.textContent).toBe('Send to the OTLP endpoint');
+      trigger.click();
+      Array.from(wrap.querySelectorAll('.custom-select-option')).find(o => o.dataset.value === 'mcp').click();
+      expect(win.state.telemetrySink).toBe('mcp');
+      expect(trigger.textContent).toBe('Send to an MCP tool');
+      expect(win.document.getElementById('telemetryTool').style.display).toBe('');
+      expect(wrap.classList.contains('open')).toBe(false);
+    } finally { win.state.telemetryEnabled = false; win.state.telemetrySink = 'otlp'; win.renderTelemetryFields(); }
+  });
+  it('the telemetry sink dropdown shows the stored sink after a change made in code (preferences, team settings, the agent facade)', () => {
+    const sel = win.document.getElementById('telemetrySink'), trigger = sel.closest('.enhanced-select').querySelector('.custom-select-trigger');
+    try {
+      win.state.telemetrySink = 'both'; win.renderTelemetryFields();
+      expect(sel.value).toBe('both');
+      expect(trigger.textContent).toBe('Send to both');
+    } finally { win.state.telemetrySink = 'otlp'; win.renderTelemetryFields(); }
+    expect(trigger.textContent).toBe('Send to the OTLP endpoint');
   });
   it('re-running enhanceSelect never double-wraps', () => {
     const sel = win.document.getElementById('appSourceAccess');

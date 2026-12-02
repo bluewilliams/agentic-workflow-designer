@@ -4063,7 +4063,7 @@ function toggleTelemetry() {
 function renderTelemetryFields() {
   const f = $('telemetryFields');
   if (f) f.style.display = state.telemetryEnabled ? '' : 'none';
-  const sel = $('telemetrySink'); if (sel) sel.value = telemetrySinkValue();
+  const sel = $('telemetrySink'); if (sel) { sel.value = telemetrySinkValue(); refreshEnhancedSelect(sel); }
   const tool = $('telemetryTool'); if (tool) { tool.style.display = telemetrySinkValue() === 'otlp' ? 'none' : ''; if (tool.value !== (state.telemetryTool || '')) tool.value = state.telemetryTool || ''; }
 }
 const TELEMETRY_SINKS = ['otlp', 'mcp', 'both'];
@@ -8134,7 +8134,7 @@ function enhanceSelect(sel) {
 }
 (function initEnhancedSelects() {
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', initEnhancedSelects); return; }
-  ['appSourceAccess', 'customAgentType', 'customAgentModel'].forEach(function(id) { enhanceSelect($(id)); });
+  ['appSourceAccess', 'telemetrySink', 'customAgentType', 'customAgentModel'].forEach(function(id) { enhanceSelect($(id)); });
   document.addEventListener('click', function() { closeAllCustomSelects(null); });
 })();
 // === end Unified dropdowns ===
