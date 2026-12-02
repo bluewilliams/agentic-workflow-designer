@@ -53,7 +53,7 @@ state = {
   mode: 'select',     // 'select' | 'connect' | 'delete'
   pan: { x, y },      // Canvas viewport offset
   zoom: 1,            // Canvas zoom level (0.2 to 3)
-  exportFormat: 'prompt',
+  exportFormat: 'subagent',
   memoryEnabled: false, // Memory Protocol toggle
   defaultModel: 'opus-4.8', // Global default for new nodes
   repositories: [], // Array of { path, branch } for multi-repo workflows

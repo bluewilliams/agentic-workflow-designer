@@ -17486,6 +17486,29 @@ describe('Dogfood-run fixes: valid model params, honest hints, memory kickoff an
   });
 });
 
+describe('A first visit opens on the Sub-Agents format', () => {
+  it('the app as shipped starts with the Sub-Agents tab active and no other, and a saved choice still wins on the next visit', async () => {
+    const res = await fetch('index.html');
+    const html = await res.text();
+    expect((html.match(/class="format-tab active"/g) || []).length).toBe(1);
+    expect(html.indexOf('<button class="format-tab active" data-format="subagent"') !== -1).toBe(true);
+    expect(html.indexOf("  exportFormat: 'subagent',") !== -1).toBe(true);
+    const shown = win.state.exportFormat;
+    try {
+      win.setExportFormat('prompt');
+      expect(JSON.parse(win.localStorage.getItem('awd_prefs')).exportFormat).toBe('prompt');
+      win.state.exportFormat = 'subagent'; win.restorePrefs();
+      expect(win.state.exportFormat).toBe('prompt');
+    } finally { win.setExportFormat(shown); try { win.localStorage.removeItem('awd_prefs'); } catch (e) { /* storage may be unavailable */ } }
+  });
+  it('the Workflow and Sub-Agents tooltips agree with the default', () => {
+    const tip = f => win.document.querySelector('.format-tab[data-format="' + f + '"]').getAttribute('title') || win.document.querySelector('.format-tab[data-format="' + f + '"]').dataset.tip;
+    expect(tip('subagent')).toContain('The default - best for long or context-heavy workflows.');
+    expect(tip('prompt')).toContain('Simplest - best for a short workflow.');
+    expect(tip('prompt')).toNotContain('best for most cases');
+  });
+});
+
 describe('Unified dropdowns (enhanceSelect: the custom-select skin over native selects)', () => {
   afterEach(() => {
     win.closeAllCustomSelects(null);

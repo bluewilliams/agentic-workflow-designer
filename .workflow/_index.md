@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## default-format-sub-agents
+
+- record: .workflow/default-format-sub-agents.md
+- intent: a first visit opens on the Sub-Agents prompt format (was Workflow); a saved tab choice still wins; tooltips and help agree with the default; no generated prompt changed
+- files: index.html (initial state exportFormat, format tabs markup and tooltips, help text), tests.html, TECHNICAL.md
+- status: current | date: 2026-12-02
+
 ## changeset-risk-map
 
 - record: .workflow/changeset-risk-map.md

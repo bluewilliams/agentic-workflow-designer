@@ -1137,8 +1137,8 @@ svg.canvas{width:100%;height:100%;display:block}
 <div class="prompt-area" id="promptArea">
   <div class="prompt-header">
     <div class="format-tabs">
-      <button class="format-tab active" data-format="prompt" onclick="setExportFormat('prompt')" title="One prompt Claude Code runs in a single session, playing each role in turn. Simplest - best for most cases.">Workflow</button>
-      <button class="format-tab" data-format="subagent" onclick="setExportFormat('subagent')" title="Each step delegated to its own sub-agent with a fresh, isolated context. Best for long or context-heavy workflows.">Sub-Agents</button>
+      <button class="format-tab" data-format="prompt" onclick="setExportFormat('prompt')" title="One prompt Claude Code runs in a single session, playing each role in turn. Simplest - best for a short workflow.">Workflow</button>
+      <button class="format-tab active" data-format="subagent" onclick="setExportFormat('subagent')" title="Each step delegated to its own sub-agent with a fresh, isolated context. The default - best for long or context-heavy workflows.">Sub-Agents</button>
       <button class="format-tab" data-format="teams" onclick="setExportFormat('teams')" title="Agents run concurrently as a team, coordinating through a shared handoff file. Best for genuinely parallel work. (Preview)">Agent Teams<span class="tab-badge">Preview</span></button>
       <button class="format-tab" data-format="sdk" onclick="setExportFormat('sdk')" title="Python using the Anthropic Agent SDK - wire the workflow into your own pipeline or automation.">Agent SDK<span class="tab-badge">Python</span></button>
       <button class="format-tab" data-format="claude" onclick="setExportFormat('claude')" title="A simplified conversational prompt for Claude.ai, with no CLI tools.">Claude.ai</button>
@@ -1360,8 +1360,8 @@ svg.canvas{width:100%;height:100%;display:block}
 <h3>Export Formats</h3>
 <p>The first three are different ways Claude Code can run the <em>same</em> workflow - pick by how you want the work executed:</p>
 <ul>
-  <li><strong>Workflow</strong>: one orchestration prompt that Claude Code runs in a <em>single session</em> - it adopts each role in turn and works through the steps in order (launching parallel Task calls only where marked). Simplest, and best for most cases.</li>
-  <li><strong>Sub-Agents</strong>: each step is delegated to its own sub-agent via the Task tool, in sequence (parallel steps launched concurrently). Every agent gets a <em>fresh, isolated context</em> - better for long or context-heavy workflows where you don't want one window holding everything.</li>
+  <li><strong>Workflow</strong>: one orchestration prompt that Claude Code runs in a <em>single session</em> - it adopts each role in turn and works through the steps in order (launching parallel Task calls only where marked). Simplest, and best for a short workflow.</li>
+  <li><strong>Sub-Agents</strong> (the default): each step is delegated to its own sub-agent via the Task tool, in sequence (parallel steps launched concurrently). Every agent gets a <em>fresh, isolated context</em> - better for long or context-heavy workflows where you don't want one window holding everything.</li>
   <li><strong>Agent Teams</strong>: agents run <em>concurrently as a team</em> and coordinate through a shared handoff file, instead of one orchestrator driving them in turn. Best for genuinely parallel work. <em>Preview.</em></li>
   <li><strong>Agent SDK</strong>: Python using the Anthropic Agent SDK - wire the workflow into your own pipeline or automation.</li>
   <li><strong>Claude.ai</strong>: a simplified conversational prompt for Claude.ai, with no CLI tools.</li>
@@ -3359,7 +3359,7 @@ let state = {
   isPanning: false,
   panStart: { x: 0, y: 0 },
   mousePos: { x: 0, y: 0 },
-  exportFormat: 'prompt',
+  exportFormat: 'subagent',
   memoryEnabled: true,
   durableRecord: true,
   artifactPath: '',
