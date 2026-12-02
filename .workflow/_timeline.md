@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-02 - repo-context-paths - when rules paths are set, each step that reviews code checks the change against the rules and names the rule files it checked - .workflow/repo-context-paths.md
 2026-12-02 - default-format-sub-agents - a first visit opens on the Sub-Agents format; a saved tab choice still wins - .workflow/default-format-sub-agents.md
 2026-12-01 - unified-dropdowns - the Run Telemetry sink dropdown gets the house skin, and a test now fails for any select left with the native look - .workflow/unified-dropdowns.md
 2026-11-19 - live-run-monitor - the single-session export gives each Task-launched step its memory duties so started tasks show on the board, and the monitor reads the agent name from a header that also carries an address - .workflow/live-run-monitor.md

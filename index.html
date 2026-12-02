@@ -2278,6 +2278,22 @@ function customMcpHint() {
   return `> **Custom MCP Tools**: The following MCP integrations are available to agents:\n> ${notes.replace(/\n/g, '\n> ')}`;
 }
 
+// The check side of the rules paths: in a run that changes code or tests, the steps that review
+// code hold the change to the listed rules. A read-only audit or a records-only run has no change to hold.
+const RULES_CHECK_WRITE_ROLES = new Set(['coder', 'backend', 'frontend', 'general', 'tester']);
+function runChangesCode() {
+  return runSortedNodes().some(n => n.type === 'agent' && n.config && RULES_CHECK_WRITE_ROLES.has(n.config.agentType));
+}
+function isRulesCheckStep(node) {
+  const t = node && node.config && node.config.agentType;
+  const reviews = t === 'reviewer' || (t === 'adversary' && ADVERSARY_LENS_BY_ROLE[node.config.adversaryRole] === 'implementer');
+  return reviews && runChangesCode();
+}
+function rulesCheckStepHint(node) {
+  if (!state.rulesPaths || !state.rulesPaths.length || !isRulesCheckStep(node)) return '';
+  return '**Repo rules check.** The rules paths this workflow lists are binding, so hold the change to them: read the rules that apply to the files the change touches and check the change against each one. A broken rule is a finding - name the rule (its file and heading), the place in the change that breaks it, and the fix - and it is material, never a style note: these rules were made binding on purpose. Where a rule and the neighboring code disagree, the rule wins unless it says otherwise. Close with one line naming the rule files you checked, so a clean result is on the record.';
+}
+
 // Repo rules / constitution paths: BINDING constraints the agents must honor in addition to the
 // auto-loaded CLAUDE.md. Gated on a non-empty list. Hyphens only, no fences, provider-neutral.
 function rulesPathsHint() {
@@ -11770,6 +11786,7 @@ const EXPLAIN_SECTION_LINKS = {
   'Memory protocol': 'memory-durable-record',
   'Memory preamble (Step 0)': 'memory-durable-record',
   'Memory duties for the Task brief': 'memory-durable-record',
+  'Repo rules check': 'repositories',
   'Memory postamble (Final Steps)': 'memory-durable-record',
   'Memory read step': 'memory-durable-record',
   'Memory write step': 'memory-durable-record',
@@ -11984,6 +12001,8 @@ function explainAgentNode(node, format) {
   }
   const cm = commentStepHint(node);
   rows.push(exRow('Comment discipline', !!cm, cm ? (node.config.agentType === 'reviewer' ? 'reviewer: judges the comments the change adds by the same discipline the writers carry; a few ride a revision, a pattern blocks' : 'code-changing role: one discipline, carried by every code-changing step brief') : "built-in for code-writing and reviewing roles - '" + (node.config.agentType || 'this type') + "' writes no code and judges none, so it carries no comment discipline", cm));
+  const rc = rulesCheckStepHint(node);
+  rows.push(exRow('Repo rules check', !!rc, rc ? 'rules paths configured and this step reviews code - it holds the change to the listed rules and names the rule files it checked' : (!(state.rulesPaths || []).length ? 'no rules paths configured' : 'rules paths configured, but this step does not review a code change in this run - the rules still bind it through the workflow header'), rc));
   rows.push(exRow('Found-defect protocol', !!fd, _fdStatus, fd));
   const rh = recordHandoffHint(node);
   rows.push(exRow('Durable-record handoff (DONE:/STATUS:)', !!rh,
@@ -13224,6 +13243,7 @@ function genWorkflow() {
           const _evS = evalStepHint(s); if (_evS) p.push('  ' + _evS);
           const _bplS = branchStepNote(s); if (_bplS) p.push('  ' + _bplS);
           const _cmS = commentStepHint(s); if (_cmS) p.push('  ' + _cmS);
+          const _rcS = rulesCheckStepHint(s); if (_rcS) p.push('  ' + _rcS);
           const _fdS = foundDefectNote(s); if (_fdS) p.push('  ' + _fdS);
           const _rhS = recordHandoffHint(s); if (_rhS) p.push('  ' + _rhS);
           const _smS = _memSlugs ? spawnedStepMemoryHint(s, _memSlugs[s.id]) : ''; if (_smS) p.push('  ' + _smS);
@@ -13257,6 +13277,7 @@ function genWorkflow() {
         const _evN = evalStepHint(node); if (_evN) p.push('- ' + _evN);
         const _bplN = branchStepNote(node); if (_bplN) p.push('- ' + _bplN);
         const _cmN = commentStepHint(node); if (_cmN) p.push('- ' + _cmN);
+        const _rcN = rulesCheckStepHint(node); if (_rcN) p.push('- ' + _rcN);
         const _fdN = foundDefectNote(node); if (_fdN) p.push('- ' + _fdN);
         const _rhN = recordHandoffHint(node); if (_rhN) p.push('- ' + _rhN);
         p.push(`- Instructions: ${getEffectivePrompt(node)}`);
@@ -13462,6 +13483,7 @@ function genSubAgents() {
     const _evSa = evalStepHint(node); if (_evSa) { promptLines.push(''); promptLines.push(_evSa); }
     const _bplSa = branchStepNote(node, true); if (_bplSa) { promptLines.push(''); promptLines.push(_bplSa); }
     const _cmSa = commentStepHint(node); if (_cmSa) { promptLines.push(''); promptLines.push(_cmSa); }
+    const _rcSa = rulesCheckStepHint(node); if (_rcSa) { promptLines.push(''); promptLines.push(_rcSa); }
     const _fdSa = foundDefectNote(node); if (_fdSa) { promptLines.push(''); promptLines.push(_fdSa); }
     const _rhSa = recordHandoffHint(node); if (_rhSa) { promptLines.push(''); promptLines.push(_rhSa); }
     promptLines.push('');
@@ -13736,6 +13758,7 @@ function genAgentTeams() {
     const _evAt = evalStepHint(node); if (_evAt) lines.push(`${pre}  ${_evAt}`);
     const _bplAt = branchStepNote(node, true); if (_bplAt) _bplAt.split('\n').forEach(l => lines.push(`${pre}  ${l}`));
     const _cmAt = commentStepHint(node); if (_cmAt) lines.push(`${pre}  ${_cmAt}`);
+    const _rcAt = rulesCheckStepHint(node); if (_rcAt) lines.push(`${pre}  ${_rcAt}`);
     const _fdAt = foundDefectNote(node); if (_fdAt) lines.push(`${pre}  ${_fdAt}`);
     const _rhAt = recordHandoffHint(node); if (_rhAt) lines.push(`${pre}  ${_rhAt}`);
     lines.push('');
@@ -14498,6 +14521,7 @@ function genClaudePrompt() {
           const _evCpS = evalStepHint(s); if (_evCpS) p.push(_evCpS);
           const _bplCpS = branchStepNote(s); if (_bplCpS) p.push(_bplCpS);
           const _cmCpS = commentStepHint(s); if (_cmCpS) p.push(_cmCpS);
+          const _rcCpS = rulesCheckStepHint(s); if (_rcCpS) p.push(_rcCpS);
           const _fdCpS = foundDefectNote(s); if (_fdCpS) p.push(_fdCpS);
           const _rhCpS = recordHandoffHint(s); if (_rhCpS) p.push(_rhCpS);
           p.push('');
@@ -14534,6 +14558,7 @@ function genClaudePrompt() {
         const _evCpN = evalStepHint(node); if (_evCpN) p.push(_evCpN);
         const _bplCpN = branchStepNote(node); if (_bplCpN) p.push(_bplCpN);
         const _cmCpN = commentStepHint(node); if (_cmCpN) p.push(_cmCpN);
+        const _rcCpN = rulesCheckStepHint(node); if (_rcCpN) p.push(_rcCpN);
         const _fdCpN = foundDefectNote(node); if (_fdCpN) p.push(_fdCpN);
         const _rhCpN = recordHandoffHint(node); if (_rhCpN) p.push(_rhCpN);
         p.push('');
