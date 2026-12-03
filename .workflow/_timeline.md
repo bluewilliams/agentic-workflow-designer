@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-02 - run-telemetry-otlp - record shape 2: outcome replaces status (a log backend read it as the level), fixed result words per event, attempt-numbered cycle, seq and duration_s as numbers - .workflow/run-telemetry-otlp.md
 2026-12-02 - repo-context-paths - when rules paths are set, each step that reviews code checks the change against the rules and names the rule files it checked - .workflow/repo-context-paths.md
 2026-12-02 - default-format-sub-agents - a first visit opens on the Sub-Agents format; a saved tab choice still wins - .workflow/default-format-sub-agents.md
 2026-12-01 - unified-dropdowns - the Run Telemetry sink dropdown gets the house skin, and a test now fails for any select left with the native look - .workflow/unified-dropdowns.md

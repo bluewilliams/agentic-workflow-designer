@@ -2164,17 +2164,18 @@ const TELEMETRY_DEFAULT_SERVICE = 'agentic-workflow-designer';
 const TELEMETRY_EVENTS = ['run.start', 'step.start', 'step.done', 'task.confirmed', 'gate.verdict', 'verify.result', 'director.decision', 'run.finalize', 'run.failed'];
 const TELEMETRY_EVENT_NOTES = {
   'run.start': 'once before the first step',
-  'step.start': 'per step',
-  'step.done': 'per step (status: done, blocked, or failed)',
-  'task.confirmed': 'whenever tasks.md gains confirmed ticks (detail: the confirmed count)',
-  'gate.verdict': 'at every decision gate (status: pass or revise; cycle: the revision number)',
-  'verify.result': 'at every verifier or tester verdict',
+  'step.start': 'per step, and again on each revise (detail: the step label; on a revise, what is being fixed)',
+  'step.done': 'per step (outcome: done, blocked, or failed)',
+  'task.confirmed': 'whenever tasks.md gains confirmed ticks (detail: confirmed of total, as in 11 of 25)',
+  'gate.verdict': 'at every decision gate (outcome: pass or revise; detail: on a revise, the step it sends back)',
+  'verify.result': 'at every verifier or tester verdict (outcome: pass or fail)',
   'director.decision': 'whenever a director answer changes what the run does or delivers - a step waived, a gate overridden, a failing criterion accepted, scope cut, a plan approved with modifications (detail: the decision and its consequence; a plain approval emits nothing)',
-  'run.finalize': 'once at the end (detail: the awd:run summary - steps, cap hits, gate cycles)',
-  'run.failed': 'if the run cannot complete'
+  'run.finalize': 'once at the end (outcome: done; detail: the awd:run summary - steps, cap hits, gate cycles)',
+  'run.failed': 'if the run cannot complete (outcome: failed; detail: the blocker)'
 };
-// Keys the record already carries - a user tag may not shadow them
-const TELEMETRY_RESERVED_KEYS = ['event', 'workflow', 'step', 'status', 'cycle', 'user.email', 'session.id', 'service.name'];
+// Keys the record already carries - a user tag may not shadow them. `status` stays reserved though the
+// record no longer carries it: log backends read an attribute of that name as the log level.
+const TELEMETRY_RESERVED_KEYS = ['event', 'workflow', 'step', 'outcome', 'status', 'cycle', 'seq', 'duration_s', 'user.email', 'session.id', 'service.name'];
 // Field values are embedded in markdown (inside backtick spans) and in JSON that the
 // SDK banner later strips of backticks and asterisks - so neither may survive input
 function telemetryClean(v) {
@@ -2199,6 +2200,10 @@ function telemetryTagPairs() {
 function telemetryAttr(key, value) {
   return '{"key":' + JSON.stringify(String(key)) + ',"value":{"stringValue":' + JSON.stringify(String(value)) + '}}';
 }
+// A whole-number attribute (OTLP JSON carries int64 as a string), so a backend can sort and average it
+function telemetryIntAttr(key, value) {
+  return '{"key":' + JSON.stringify(String(key)) + ',"value":{"intValue":' + JSON.stringify(String(value)) + '}}';
+}
 function runTelemetryHint() {
   if (!state.telemetryEnabled) return null;
   const endpoint = telemetryEndpointValue();
@@ -2206,9 +2211,9 @@ function runTelemetryHint() {
   const slug = slugify(getName() || 'workflow');
   const tagAttrs = telemetryTagPairs().map(([k, v]) => ',' + telemetryAttr(k, v)).join('');
   const record = '{"resourceLogs":[{"resource":{"attributes":[' + telemetryAttr('service.name', telemetryServiceName())
-    + ']},"scopeLogs":[{"scope":{"name":"agentic-workflow-designer"},"logRecords":[{"timeUnixNano":"<unix time in nanoseconds>","severityNumber":"<9 INFO, 13 WARN, or 17 ERROR - a number, not a string>","severityText":"<INFO, WARN, or ERROR>","body":{"stringValue":"<event>: <one-line detail>"},"attributes":['
-    + telemetryAttr('event', '<event>') + ',' + telemetryAttr('workflow', slug) + ',' + telemetryAttr('step', '<step slug, or ->') + ',' + telemetryAttr('status', '<status, or ->')
-    + ',' + telemetryAttr('cycle', '<revision number, or ->') + ',' + telemetryAttr('user.email', '<user>') + ',' + telemetryAttr('session.id', '<session id, or ->') + tagAttrs + ']}]}]}]}';
+    + ']},"scopeLogs":[{"scope":{"name":"agentic-workflow-designer","version":"2"},"logRecords":[{"timeUnixNano":"<unix time in nanoseconds>","severityNumber":"<9 INFO, 13 WARN, or 17 ERROR - a number, not a string>","severityText":"<INFO, WARN, or ERROR>","body":{"stringValue":"<event> <step> <outcome>: <detail>"},"attributes":['
+    + telemetryAttr('event', '<event>') + ',' + telemetryAttr('workflow', slug) + ',' + telemetryAttr('step', '<step slug, or ->') + ',' + telemetryAttr('outcome', '<outcome, or ->')
+    + ',' + telemetryAttr('cycle', '<attempt number, or ->') + ',' + telemetryIntAttr('seq', '<event number>') + ',' + telemetryIntAttr('duration_s', '<whole seconds>') + ',' + telemetryAttr('user.email', '<user>') + ',' + telemetryAttr('session.id', '<session id, or ->') + tagAttrs + ']}]}]}]}';
   const sink = telemetrySinkValue();
   const tool = telemetryClean(state.telemetryTool);
   const otlpWhere = endpoint
@@ -2224,9 +2229,11 @@ function runTelemetryHint() {
     : 'Identity: resolve `<user>` ONCE at run start - the signed-in Claude Code account email when a status command or the environment plainly reports it (never open a credentials or token file to find it), else `git config user.email`, else `-`.';
   const events = TELEMETRY_EVENTS.map(ev => '`' + ev + '` ' + TELEMETRY_EVENT_NOTES[ev]).join('; ');
   return '> **Run telemetry (OTLP logs) - the orchestrator posts progress events, fire-and-forget.** ' + where + ' The orchestrator (in a team, the lead) is the ONLY writer - steps never post. ' + transport + '\n>\n'
-    + '> **Events** (this exact, bounded set): ' + events + '. Severity: INFO (9) normally, WARN (13) for revise verdicts and blocked steps, ERROR (17) for run.failed.\n>\n'
+    + '> **Events** (this exact, bounded set): ' + events + '. Severity: INFO (9) normally; WARN (13) for a `revise` verdict, a `fail` verify result, and a `blocked` step; ERROR (17) for a `failed` step and run.failed.\n>\n'
+    + '> **Fields.** `<outcome>` is one of the words listed for its event; on every other event send a dash. Never use a word of your own. `<cycle>` is the attempt number of that step or gate, from 1 (a first run is 1, the first revise is 2); on run-level events send a dash. `<event number>` counts this run\'s events from 1 with no gaps, so a reader can order events that share a second and can see a lost one; after a resume, continue from the last number you sent. Send the `duration_s` attribute only on step.done (seconds since that attempt\'s step.start) and on run.finalize and run.failed (seconds since run.start); leave the attribute out of every other event, and out of these when you cannot tell.\n>\n'
+    + '> **The body reads on its own.** A person scanning a log list or an alert sees only the body, so it names the event, then the step and the outcome when the event has them (leave out a part that is a dash), then the detail: `step.done implementer done: retry added to the export job`, `gate.verdict review-passed revise: back to implementer, 2 blocking findings`, `run.start: export retry, 5 steps`. The detail is the one fact the other fields do not carry - what was produced, the count, the blocker, what is being fixed - in a few words, never the event or the outcome said again.\n>\n'
     + '> **Record shape** (standard OTLP/HTTP JSON' + (sink === 'mcp' ? ', the tool input of each call' : sink === 'both' ? ', `Content-Type: application/json`, one POST and one tool call per event' : ', `Content-Type: application/json`, one POST per event') + '): `' + record + '`\n>\n'
-    + '> ' + who + ' `<session id>` is `$CLAUDE_CODE_SESSION_ID` when the environment provides it, so events join the session\'s own telemetry. Attribute values are short identifiers only: never requirements text, prompt bodies, file contents, or secrets.' + (sink === 'mcp' ? ' For the timestamp, unix seconds times 1000000000 is fine (macOS date has no nanoseconds).' : ' Platforms: curl ships with macOS, Linux, and Windows 10+ (curl.exe; PowerShell\'s Invoke-RestMethod also works); read environment variables the way your shell does (`$VAR` in bash or zsh, `$env:VAR` in PowerShell); for the timestamp, unix seconds times 1000000000 is fine (macOS date has no nanoseconds).');
+    + '> ' + who + ' `<session id>` is `$CLAUDE_CODE_SESSION_ID` when the environment provides it, so events join the session\'s own telemetry. Attribute values are short identifiers only, and neither they nor the detail carry anything sensitive: never requirements text, prompt bodies, file contents, or secrets.' + (sink === 'mcp' ? ' For the timestamp, unix seconds times 1000000000 is fine (macOS date has no nanoseconds).' : ' Platforms: curl ships with macOS, Linux, and Windows 10+ (curl.exe; PowerShell\'s Invoke-RestMethod also works); read environment variables the way your shell does (`$VAR` in bash or zsh, `$env:VAR` in PowerShell); for the timestamp, unix seconds times 1000000000 is fine (macOS date has no nanoseconds).');
 }
 // Browser-automation MCP: the workflow-level hint plus a role-gated step hint. The step
 // hint is the un-parked runtime selector-verification design: every UI-automation template
@@ -2650,7 +2657,7 @@ function approvePlanHint(cpGiven) {
   r.push('> - Fires once per approval: a revise loop that later returns to ' + label + ' does not ask again - the approved plan plus the reviewer\'s findings are the mandate. A later approval happens only if the director asks for one.');
   r.push('> - If you are running non-interactively (no director available to answer - for example in CI, a scheduled run, or an SDK pipeline without an approval hook), do NOT block: record that the plan proceeded without director approval as an explicit risk in the plan' + (state.durableRecord ? ' and the record' : '') + ', and proceed.');
   if (state.memoryEnabled) r.push('> - Log the wait and the answer in `shared.md` (the memory kickoff creates it - run the kickoff first if it has not run yet): append `' + ORCH_LOG_LINE.replace('{decision}', 'awaiting director approval of the plan') + '` before you ask, and `' + ORCH_LOG_LINE.replace('{decision}', 'plan approved by director (modifications: none | the list)') + '` when the answer arrives - the live monitor shows both.');
-  if (state.telemetryEnabled) r.push('> - Post a `gate.verdict` event with step `director-approval` and status `pass` (approved as is) or `revise` (modifications applied) when the answer arrives.');
+  if (state.telemetryEnabled) r.push('> - Post a `gate.verdict` event with step `director-approval` and outcome `pass` (approved as is) or `revise` (modifications applied) when the answer arrives.');
   return r.join('\n');
 }
 // Per-step marker at the checkpoint step only - the gate above says when; this says WHERE,

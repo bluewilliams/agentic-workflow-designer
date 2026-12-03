@@ -9700,7 +9700,7 @@ describe('Run telemetry (OTLP logs)', () => {
     const parsed = JSON.parse(m[1]);
     const rec = parsed.resourceLogs[0].scopeLogs[0].logRecords[0];
     expect(parsed.resourceLogs[0].resource.attributes[0].key).toBe('service.name');
-    expect(rec.attributes.map(a => a.key).join(',')).toBe('event,workflow,step,status,cycle,user.email,session.id,env');
+    expect(rec.attributes.map(a => a.key).join(',')).toBe('event,workflow,step,outcome,cycle,seq,duration_s,user.email,session.id,env');
     expect(rec.severityNumber).toContain('9 INFO, 13 WARN, or 17 ERROR');   // a placeholder with the mapping, never a hard-coded INFO
     expect(rec.severityText).toBe('<INFO, WARN, or ERROR>');
   });
@@ -9721,7 +9721,7 @@ describe('Run telemetry (OTLP logs)', () => {
   it('the events sentence is composed from TELEMETRY_EVENTS, the identity chain never opens credential files, headers percent-decode, and the secret scan covers the fields', () => {
     win.state.telemetryEnabled = true;
     const out = win.genWorkflow();
-    expect(out).toContain('`run.start` once before the first step; `step.start` per step;');
+    expect(out).toContain('`run.start` once before the first step; `step.start` per step, and again on each revise (detail: the step label; on a revise, what is being fixed);');
     expect(out).toContain('never open a credentials or token file');
     expect(out).toContain('after percent-decoding the value');
     win.state.telemetryEndpoint = 'https://collector.example.com/v1/logs?api_key=sk-abcdefghijklmnopqrstuvwxyz1234';
@@ -16176,6 +16176,107 @@ describe('Run report loop', () => {
     win.updateRunReportSection();
     expect(status.textContent).toContain('No run reports yet');
     expect(tb.disabled).toBe(true);
+  });
+});
+
+describe('Run telemetry record: a log backend reads the level from the severity, and every field has one meaning', () => {
+  afterEach(() => { win.state.telemetryEnabled = false; win.state.telemetryTags = ''; win.state.telemetrySink = 'otlp'; resetState(); });
+  const on = () => { resetState(); win.loadPreset('feature'); win.state.telemetryEnabled = true; return win.genWorkflow(); };
+  const record = out => JSON.parse(/one POST per event\): `(\{"resourceLogs".*?\})`/.exec(out)[1]);
+  it('the record carries the step result as outcome and has no attribute named status, which a log backend would read as the log level', () => {
+    const rec = record(on()).resourceLogs[0].scopeLogs[0].logRecords[0];
+    const keys = rec.attributes.map(a => a.key);
+    expect(keys.indexOf('outcome') !== -1).toBe(true);
+    expect(keys.indexOf('status')).toBe(-1);
+    win.state.telemetryTags = 'status:prod, outcome:x, seq:9, duration_s:5, env:dev';
+    expect(JSON.stringify(win.telemetryTagPairs())).toBe('[["env","dev"]]');
+  });
+  it('each event that has a result names its only allowed words, and the orchestrator is told never to use a word of its own', () => {
+    const out = on();
+    expect(out).toContain('`step.done` per step (outcome: done, blocked, or failed)');
+    expect(out).toContain('`gate.verdict` at every decision gate (outcome: pass or revise;');
+    expect(out).toContain('`verify.result` at every verifier or tester verdict (outcome: pass or fail)');
+    expect(out).toContain('`run.finalize` once at the end (outcome: done;');
+    expect(out).toContain('`run.failed` if the run cannot complete (outcome: failed;');
+    expect(out).toContain('`<outcome>` is one of the words listed for its event; on every other event send a dash. Never use a word of your own.');
+  });
+  it('the severity rule covers every result that is not a success: a revise, a failed check, and a blocked step warn, a failed step and a failed run are errors', () => {
+    expect(on()).toContain('Severity: INFO (9) normally; WARN (13) for a `revise` verdict, a `fail` verify result, and a `blocked` step; ERROR (17) for a `failed` step and run.failed.');
+  });
+  it('cycle is the attempt number from 1, and seq orders events that share a second', () => {
+    const out = on();
+    expect(out).toContain('`<cycle>` is the attempt number of that step or gate, from 1 (a first run is 1, the first revise is 2); on run-level events send a dash.');
+    expect(out).toContain('after a resume, continue from the last number you sent');
+    expect(out).toContain('`<event number>` counts this run\'s events from 1 with no gaps');
+  });
+  it('seq and duration_s are whole numbers a backend can sort and average, and duration_s is sent only where a duration exists', () => {
+    const out = on(), rec = record(out).resourceLogs[0].scopeLogs[0].logRecords[0];
+    const by = k => rec.attributes.find(a => a.key === k).value;
+    expect(Object.keys(by('seq')).join(',')).toBe('intValue');
+    expect(Object.keys(by('duration_s')).join(',')).toBe('intValue');
+    expect(Object.keys(by('cycle')).join(',')).toBe('stringValue');
+    expect(out).toContain('Send the `duration_s` attribute only on step.done (seconds since that attempt\'s step.start) and on run.finalize and run.failed (seconds since run.start); leave the attribute out of every other event, and out of these when you cannot tell.');
+  });
+  it('a record filled the way the orchestrator fills it stays valid JSON, with and without the duration attribute', () => {
+    const tpl = /one POST per event\): `(\{"resourceLogs".*?\})`/.exec(on())[1];
+    const fill = (t, m) => Object.keys(m).reduce((x, k) => x.split(k).join(m[k]), t);
+    const base = { '"<unix time in nanoseconds>"': '"1796260946000000000"', '"<9 INFO, 13 WARN, or 17 ERROR - a number, not a string>"': '13', '<INFO, WARN, or ERROR>': 'WARN', '<event> <step> <outcome>: <detail>': 'gate.verdict review-passed revise: back to implementer, 2 blocking findings',
+      '<event>': 'gate.verdict', '<step slug, or ->': 'review-passed', '<outcome, or ->': 'revise', '<attempt number, or ->': '1', '<event number>': '14', '<user>': 'dev@example.com', '<session id, or ->': '-' };
+    const withDuration = JSON.parse(fill(tpl, Object.assign({ '<whole seconds>': '95' }, base)));
+    const r1 = withDuration.resourceLogs[0].scopeLogs[0].logRecords[0];
+    expect(r1.severityNumber).toBe(13);
+    expect(r1.attributes.find(a => a.key === 'duration_s').value.intValue).toBe('95');
+    expect(r1.attributes.find(a => a.key === 'outcome').value.stringValue).toBe('revise');
+    const without = JSON.parse(fill(tpl.replace(',{"key":"duration_s","value":{"intValue":"<whole seconds>"}}', ''), base));
+    expect(without.resourceLogs[0].scopeLogs[0].logRecords[0].attributes.some(a => a.key === 'duration_s')).toBe(false);
+    expect(JSON.stringify(withDuration).indexOf('<')).toBe(-1);
+  });
+  it('the body names the event, the step, and the outcome before the detail, so a line in a log list or an alert reads on its own', () => {
+    const out = on(), rec = record(out).resourceLogs[0].scopeLogs[0].logRecords[0];
+    expect(rec.body.stringValue).toBe('<event> <step> <outcome>: <detail>');
+    expect(out).toContain('`step.done implementer done: retry added to the export job`');
+    expect(out).toContain('`gate.verdict review-passed revise: back to implementer, 2 blocking findings`');
+    expect(out).toContain('`run.start: export retry, 5 steps`');
+    expect(out).toContain('never the event or the outcome said again');
+    expect(out).toContain('neither they nor the detail carry anything sensitive: never requirements text, prompt bodies, file contents, or secrets.');
+  });
+  it('the field rules still read correctly in the Agent SDK banner, where code marks are removed', () => {
+    resetState(); win.loadPreset('feature'); win.state.telemetryEnabled = true;
+    const sdk = win.genAgentSDK().replace(/\n#\s?/g, ' ');
+    expect(sdk).toContain('on every other event send a dash. Never use a word of your own.');
+    expect(sdk).toContain('on run-level events send a dash.');
+    expect(sdk).toNotContain('and - on');
+  });
+  it('the record names its shape version in the OTLP scope, so a reader can tell the two shapes apart', () => {
+    const scope = record(on()).resourceLogs[0].scopeLogs[0].scope;
+    expect(scope.name + '|' + scope.version).toBe('agentic-workflow-designer|2');
+  });
+  it('a task tick reports confirmed of total, and a revise verdict names the step it sends back', () => {
+    const out = on();
+    expect(out).toContain('`task.confirmed` whenever tasks.md gains confirmed ticks (detail: confirmed of total, as in 11 of 25)');
+    expect(out).toContain('detail: on a revise, the step it sends back)');
+  });
+  it('the MCP sink and the both sink carry the same record and the same field rules', () => {
+    ['mcp', 'both'].forEach(sink => {
+      resetState(); win.loadPreset('feature'); win.state.telemetryEnabled = true; win.state.telemetrySink = sink;
+      const out = win.genWorkflow();
+      expect(sink + ':' + (out.indexOf('{"key":"outcome","value":{"stringValue":"<outcome, or ->"}}') !== -1)).toBe(sink + ':true');
+      expect(sink + ':' + (out.indexOf('**Fields.**') !== -1)).toBe(sink + ':true');
+      expect(sink + ':' + (out.indexOf('{"key":"status"') === -1)).toBe(sink + ':true');
+    });
+  });
+  it('the approval gate line uses the same field name as the record, in every format that carries it', () => {
+    resetState(); win.loadPreset('feature'); win.state.telemetryEnabled = true; win.state.approvePlan = true;
+    ['genWorkflow', 'genSubAgents', 'genAgentTeams', 'genClaudePrompt', 'genAgentSDK'].forEach(f => {
+      const out = win[f]();
+      expect(f + ':' + (out.indexOf('and status `pass`') === -1 && out.indexOf('and status pass') === -1)).toBe(f + ':true');
+      if (out.indexOf('director-approval') !== -1) expect(f + ':' + /director-approval`? and outcome `?pass/.test(out)).toBe(f + ':true');
+    });
+    win.state.approvePlan = false;
+  });
+  it('with the toggle off, no format carries the record or the field rules', () => {
+    resetState(); win.loadPreset('feature'); win.state.telemetryEnabled = false;
+    ['genWorkflow', 'genSubAgents', 'genAgentTeams', 'genClaudePrompt', 'genAgentSDK'].forEach(f => { const out = win[f](); expect(f + ':' + (out.indexOf('duration_s') === -1 && out.indexOf('Run telemetry (OTLP logs)') === -1)).toBe(f + ':true'); });
   });
 });
 

@@ -27,3 +27,4 @@ A harness that drives the designer already holds its MCP tools in the agent's se
 ## History
 
 - 2026-11-06: created (by direct session) - sink, tool, transport text, director.decision event, facade keys, docs; three frozen guards migrated.
+- 2026-12-02: the record the tool receives is shape version 2 (see `.workflow/run-telemetry-otlp.md`): `status` became `outcome`, and `seq` and `duration_s` arrived as whole-number attributes. A harness tool that reads `status` must read `outcome`.
