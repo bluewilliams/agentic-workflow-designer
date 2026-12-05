@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## agent-api-facade-1-2
+
+- record: .workflow/agent-api-facade-1-2.md
+- intent: `setOptions` reaches every sidebar setting that is not a source or a workflow default (14 more keys, still all-or-nothing); `getOptions()` reads every key back; `manage(spec)` lets a host hold options, hide the memory section and the telemetry fields behind a "set by" note, and limit the format tabs, merging like a spread (null unlocks); held options are set back after a preset, workflow load, New Workflow, undo, redo, team import or format change and logged in `managed().setBacks`; unmanaged pages are unchanged
+- files: index.html (facade block: _AWD_SWITCHES, _AWD_TEXT_OPTIONS, _AWD_OPTION_KEYS, _awdCheckOptions, _awdCheckRecordRules, _awdOptionValues, _awdManage, _awdRenderManaged, _awdEnforce, _awdGuarded and the eight rebindings, three catalog entries; telemetryToggleRow id; .awd-managed-* CSS), tests.html (Agent API facade 1.2 suite; method pin 37 -> 40), README.md (rows and the 1.2 paragraph)
+- status: current | date: 2026-12-05 | related: .workflow/agent-api-facade-1-1.md (extends; no supersession)
+
 ## default-format-sub-agents
 
 - record: .workflow/default-format-sub-agents.md

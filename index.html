@@ -95,6 +95,9 @@ body.sidebar-rail{grid-template-columns:var(--rail-w) 1fr}
 .sidebar-section.collapsed .collapse-chevron{transform:rotate(-90deg)}
 .collapse-header:hover .collapse-chevron{color:var(--text2)}
 .sidebar-section.collapsed > :not(.collapse-header){display:none !important}
+.awd-managed-hidden{display:none !important}
+.awd-managed-note{padding:8px 16px;margin:0;font-size:11px;color:var(--text3);border-bottom:1px solid var(--border)}
+.sidebar-section .awd-managed-note{padding:6px 0 0;border-bottom:none}
 .sidebar-collapse-controls{padding:8px 16px;display:flex;gap:6px;border-bottom:1px solid var(--border)}
 .btn.danger-subtle{color:var(--text3);border-color:transparent;background:transparent;font-size:10px;padding:2px 8px}
 .btn.danger-subtle:hover{color:#ef4444;background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.3)}
@@ -1028,7 +1031,7 @@ svg.canvas{width:100%;height:100%;display:block}
       <span id="repoConnectWrap" style="display:none;gap:4px;align-items:center"></span>
       <button class="btn sm" id="tuningPromptBtn" onclick="copyTuningPrompt()" title="Copy a tuning prompt built from imported run reports: Claude analyzes the telemetry and returns an improved workflow JSON to import back.">Tuning Prompt</button>
     </div>
-    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:8px">
+    <div id="telemetryToggleRow" style="border-top:1px solid var(--border);margin-top:10px;padding-top:8px">
       <div class="sub-head" title="The generated prompt asks the orchestrator to post progress events (run start, step start and done, task confirmations, gate verdicts, verifier results, finalize) as standard OpenTelemetry log records to an OTLP/HTTP collector - fire-and-forget, never blocking the work. Works with any OTLP-compatible collector (an OpenTelemetry Collector, a relay, or an observability platform). The designer itself sends nothing.">Run Telemetry <span style="font-weight:400;color:var(--text3);text-transform:none;letter-spacing:0">(optional)</span></div>
       <label class="memory-toggle" title="When on, the orchestrator posts one OpenTelemetry log record per progress event. Off means the prompt says nothing about telemetry.">
         <input type="checkbox" id="telemetryToggle" onchange="toggleTelemetry()"/>
@@ -17448,7 +17451,8 @@ function _awdSummary() {
 const _AWD_FIELDS = { name: 'workflowName', story: 'storyInput', plan: 'planInput', appSourcePath: 'appSourcePath', appSourceBranch: 'appSourceBranch', appSourceAccess: 'appSourceAccess', uiContextNotes: 'uiContextNotes' };
 const _AWD_STATE_KEYS = ['memoryEnabled', 'durableRecord', 'openSpecArtifacts', 'artifactPath', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'defaultModel', 'effort', 'verifyPaths', 'verifyNotes',
   'repositories', 'rulesPaths', 'productDocPaths', 'verifyFailRun', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub', 'mcpCustom', 'defaultDelivery', 'defaultEvalHome', 'activePreset', 'exportFormat', 'recordDirectorDecisions',
-  'pins', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryTags', 'telemetrySink', 'telemetryTool'];   // adopted by a team settings import; applyTeamSetting renders them
+  'pins', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryTags', 'telemetrySink', 'telemetryTool',   // adopted by a team settings import; applyTeamSetting renders them
+  'telemetryUser'];   // 1.2: setOptions sets it (a team import never does: the user is per person)
 function _awdCaptureSidebar() {
   const values = {};
   _AWD_STATE_KEYS.forEach(k => { values[k] = _awdCopy(state[k]); });
@@ -17499,6 +17503,7 @@ function _awdApplySidebar(values) {
   }
   if (has('activePreset')) state.activePreset = values.activePreset;
   ['pins', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryTags', 'telemetrySink', 'telemetryTool'].forEach(k => { if (has(k)) applyTeamSetting(k, values[k]); });
+  if (has('telemetryUser')) { state.telemetryUser = telemetryClean(values.telemetryUser); const f = $('telemetryUser'); if (f) f.value = state.telemetryUser; }   // cleaned as typing cleans it
   ['appSourcePath', 'appSourceBranch', 'uiContextNotes'].forEach(k => { if (has(k)) { const f = $(_AWD_FIELDS[k]); if (f) f.value = values[k]; } });
   if (has('appSourceAccess')) { const f = $('appSourceAccess'); if (f) { f.value = values.appSourceAccess; refreshEnhancedSelect(f); } }
   ['name', 'story', 'plan'].forEach(k => { if (has(k)) _awdType(_AWD_FIELDS[k], values[k]); });
@@ -17740,28 +17745,46 @@ function _awdPathList(method, key, v) {
   });
   return seen;
 }
-const _AWD_SWITCHES = ['memoryEnabled', 'durableRecord', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'recordDirectorDecisions'];
-const _AWD_OPTION_KEYS = ['exportFormat'].concat(_AWD_SWITCHES, ['defaultModel', 'effort', 'verifyPaths', 'verifyNotes', 'telemetrySink', 'telemetryTool']);   // the two telemetry keys arrived with the MCP sink (additive)
-// Every key and value is checked before any applies, so a bad call changes nothing.
-function _awdSetOptions(options) {
-  const fail = text => _awdFail('setOptions', text);
+// 1.2 added the keys after telemetryTool (additive): with them setOptions reaches every sidebar setting
+// that is not a source (setSources) or a workflow default (team settings).
+const _AWD_SWITCHES = ['memoryEnabled', 'durableRecord', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'recordDirectorDecisions',
+  'openSpecArtifacts', 'verifyFailRun', 'telemetryEnabled', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub'];
+const _AWD_TEXT_OPTIONS = ['verifyNotes', 'telemetryTool', 'artifactPath', 'telemetryEndpoint', 'telemetryService', 'telemetryUser', 'telemetryTags', 'mcpCustom'];
+const _AWD_OPTION_KEYS = ['exportFormat', 'memoryEnabled', 'durableRecord', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'recordDirectorDecisions', 'defaultModel', 'effort', 'verifyPaths', 'verifyNotes', 'telemetrySink', 'telemetryTool',   // the two telemetry keys arrived with the MCP sink (additive)
+  'openSpecArtifacts', 'artifactPath', 'verifyFailRun', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryUser', 'telemetryTags', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub', 'mcpCustom'];
+// Checks every key and value of an options object and returns the values to apply (verifyPaths
+// trimmed). With allowNull a null value passes through: manage() reads it as "unlock this key".
+function _awdCheckOptions(method, options, allowNull) {
+  const fail = text => _awdFail(method, text);
   if (!_awdIsObject(options)) fail('expects an object of options, got ' + _awdShow(options));
   const values = {};
   Object.keys(options).forEach(k => {
     const v = options[k];
     if (_AWD_OPTION_KEYS.indexOf(k) === -1) fail('unknown option ' + _awdShow(k) + ' (one of ' + _AWD_OPTION_KEYS.join(', ') + ')');
-    if (k === 'exportFormat') _awdFormat('setOptions', v);
+    if (allowNull && v === null) { values[k] = null; return; }
+    if (k === 'exportFormat') _awdFormat(method, v);
     else if (_AWD_SWITCHES.indexOf(k) !== -1) { if (typeof v !== 'boolean') fail(k + ' must be true or false, got ' + _awdShow(v)); }
+    else if (_AWD_TEXT_OPTIONS.indexOf(k) !== -1) { if (typeof v !== 'string') fail(k + ' must be a string, got ' + _awdShow(v)); }
     else if (k === 'defaultModel') { if (!MODELS.some(m => m.value === v)) fail('unknown defaultModel ' + _awdShow(v) + ' (one of ' + MODELS.map(m => m.value).join(', ') + ')'); }
     else if (k === 'effort') { if (v !== '' && EFFORT_LEVELS.indexOf(v) === -1) fail('unknown effort ' + _awdShow(v) + ' (one of "", ' + EFFORT_LEVELS.join(', ') + ')'); }
-    else if (k === 'verifyNotes') { if (typeof v !== 'string') fail('verifyNotes must be a string, got ' + _awdShow(v)); }
     else if (k === 'telemetrySink') { if (TELEMETRY_SINKS.indexOf(v) === -1) fail('unknown telemetrySink ' + _awdShow(v) + ' (one of ' + TELEMETRY_SINKS.join(', ') + ')'); }
-    else if (k === 'telemetryTool') { if (typeof v !== 'string') fail('telemetryTool must be a string, got ' + _awdShow(v)); }
-    else if (k === 'verifyPaths') { values[k] = _awdPathList('setOptions', k, v); return; }
+    else if (k === 'verifyPaths') { values[k] = _awdPathList(method, k, v); return; }
     values[k] = v;
   });
-  const memoryAfter = values.memoryEnabled !== undefined ? values.memoryEnabled : state.memoryEnabled;
-  if (values.durableRecord === true && !memoryAfter) fail('durableRecord true needs memoryEnabled true (the record is a superset of memory)');
+  return values;
+}
+// The record needs memory, and the OpenSpec artifacts need the record: a call that would break
+// either rule fails. `after` holds the values the call leaves (unnamed keys keep the app's value).
+function _awdCheckRecordRules(method, after) {
+  const now = k => (after[k] !== undefined && after[k] !== null ? after[k] : state[k]);
+  if (after.durableRecord === true && !now('memoryEnabled')) _awdFail(method, 'durableRecord true needs memoryEnabled true (the record is a superset of memory)');
+  if (after.openSpecArtifacts === true && !now('durableRecord')) _awdFail(method, 'openSpecArtifacts true needs durableRecord true (the OpenSpec artifacts ride the record)');
+}
+// Every key and value is checked before any applies, so a bad call changes nothing.
+function _awdSetOptions(options) {
+  const values = _awdCheckOptions('setOptions', options, false);
+  _awdCheckRecordRules('setOptions', values);
+  _awdCheckManagedKeys(values);
   return _awdApplyValuesStep(values);
 }
 // One undo step that applies sidebar values and reports what the app held differently afterwards.
@@ -17771,7 +17794,7 @@ function _awdApplyValuesStep(values) {
     return _awdWithCoerced(_awdSummary(), _awdCoerced(values, _awdPick(_awdCaptureSidebar(), Object.keys(values))));
   });
 }
-const _AWD_NOT_IN_BATCH = ['batch', 'undo', 'redo', 'pushAgents', 'pushPrompts', 'importTeamSettings'];   // the last three write persisted storage a batch rollback cannot undo
+const _AWD_NOT_IN_BATCH = ['batch', 'undo', 'redo', 'pushAgents', 'pushPrompts', 'importTeamSettings', 'manage'];   // pushAgents, pushPrompts, importTeamSettings write persisted storage a batch rollback cannot undo; manage is not an undo step
 function _awdBatchError(index, tool, text) { return 'awd: batch: entry ' + index + ' (' + tool + ') failed: ' + text; }
 function _awdBatch(ops) {
   if (!Array.isArray(ops)) _awdFail('batch', 'ops must be an array of { tool, input }, got ' + _awdShow(ops));
@@ -17948,6 +17971,153 @@ function _awdImportTeamSettings(data) {
   return _awdStep(() => { applyTeamSettingsImport(data, plan); return Object.assign(report(), { summary: _awdSummary() }); });
 }
 
+// ── 1.2 additions: read every option, and settings a host manages ──
+// getOptions() reads every key setOptions takes. manage(spec) lets the host that opened the page
+// hold some options at fixed values, hide sidebar parts, and limit the format tabs. A later call
+// merges into the spec like an object spread: it changes or adds only the keys it names, a null
+// option unlocks that key, and hide or formats replace their list only when present. manage(null)
+// (or { release: true }) releases everything; the values stay as they are. Nothing is persisted:
+// a page that no host manages looks and behaves as before.
+// "Set back and show": after a preset, a workflow load, New Workflow, undo, redo, a team settings
+// import, or a format change, every managed option that moved is set back, and each set-back is
+// logged as { key, from, to, reason } for the host to show (managed() returns the log).
+function _awdOptionValues() {
+  const out = {};
+  _AWD_OPTION_KEYS.forEach(k => { out[k] = _awdOrNull(_awdCopy(state[k])); });
+  return out;
+}
+const _AWD_MANAGED_PARTS = {
+  memory: { label: 'Memory & Durable Record', els: () => [sectionEl('memory-durable-record')] },
+  telemetry: { label: 'Run telemetry', els: () => [$('telemetryToggleRow'), $('telemetryFields')] }
+};
+const _AWD_SET_BACK_LIMIT = 100;   // the newest entries are kept
+let _awdManaged = null;            // { host, options, hide, formats } while a host manages the page
+let _awdSetBacks = [];
+let _awdEnforcing = false;
+function _awdManagedView() {
+  if (!_awdManaged) return null;
+  return _awdCopy({ host: _awdManaged.host, options: _awdManaged.options, hide: _awdManaged.hide, formats: _awdManaged.formats, setBacks: _awdSetBacks });
+}
+// setOptions may not move a managed key: the same value passes, any other value fails.
+function _awdCheckManagedKeys(values) {
+  if (!_awdManaged) return;
+  Object.keys(values).forEach(k => {
+    if (!Object.prototype.hasOwnProperty.call(_awdManaged.options, k)) return;
+    if (JSON.stringify(values[k]) === JSON.stringify(_awdManaged.options[k])) return;
+    _awdFail('setOptions', k + ' is managed by ' + _awdManaged.host + ' (held at ' + _awdShow(_awdManaged.options[k]) + '); the host can change it with manage()');
+  });
+  if (values.exportFormat !== undefined && _awdManaged.formats && _awdManaged.formats.indexOf(values.exportFormat) === -1) {
+    _awdFail('setOptions', 'exportFormat ' + _awdShow(values.exportFormat) + ' is not offered while ' + _awdManaged.host + ' manages the page (one of ' + _awdManaged.formats.join(', ') + ')');
+  }
+}
+// Applies values without an undo step (managed values are not the director's edits, and an undo
+// would only be set back) and without the set-back check: the guarded setExportFormat inside the
+// apply must not compare against a spec that this same call is replacing.
+function _awdApplyQuietly(values) {
+  const was = _undoBatch, enforcing = _awdEnforcing;
+  _undoBatch = true;
+  _awdEnforcing = true;
+  try { _awdApplySidebar(values); } finally { _undoBatch = was; _awdEnforcing = enforcing; }
+}
+function _awdManage(spec) {
+  const fail = text => _awdFail('manage', text);
+  if (spec === null || (_awdIsObject(spec) && spec.release === true && Object.keys(spec).length === 1)) {
+    _awdManaged = null;
+    _awdSetBacks = [];
+    _awdRenderManaged();
+    return null;
+  }
+  if (!_awdIsObject(spec)) fail('expects { host, options, hide, formats } or null, got ' + _awdShow(spec));
+  Object.keys(spec).forEach(k => { if (['host', 'options', 'hide', 'formats'].indexOf(k) === -1) fail('unknown key ' + _awdShow(k) + ' (one of host, options, hide, formats; or { release: true } alone)'); });
+  if (spec.host !== undefined && (typeof spec.host !== 'string' || !spec.host.trim() || spec.host.length > 60)) fail('host must be a non-empty name of at most 60 characters, got ' + _awdShow(spec.host));
+  if (!_awdManaged && spec.host === undefined) fail('the first call must name the host (shown in the note where a hidden part was)');
+  const options = spec.options === undefined ? {} : _awdCheckOptions('manage', spec.options, true);
+  let hide = _awdManaged ? _awdManaged.hide : [];
+  if (spec.hide !== undefined) {
+    if (!Array.isArray(spec.hide)) fail('hide must be an array of part names, got ' + _awdShow(spec.hide));
+    spec.hide.forEach(x => { if (!Object.prototype.hasOwnProperty.call(_AWD_MANAGED_PARTS, x)) fail('unknown part ' + _awdShow(x) + ' (one of ' + Object.keys(_AWD_MANAGED_PARTS).join(', ') + ')'); });
+    hide = spec.hide.filter((x, i) => spec.hide.indexOf(x) === i);
+  }
+  let formats = _awdManaged ? _awdManaged.formats : null;
+  if (spec.formats !== undefined) {
+    if (spec.formats !== null && (!Array.isArray(spec.formats) || !spec.formats.length)) fail('formats must be a non-empty array of format ids, or null for all, got ' + _awdShow(spec.formats));
+    if (spec.formats) spec.formats.forEach(f => _awdFormat('manage', f));
+    formats = spec.formats ? spec.formats.filter((x, i) => spec.formats.indexOf(x) === i) : null;
+  }
+  const merged = Object.assign({}, _awdManaged ? _awdManaged.options : {});
+  Object.keys(options).forEach(k => { if (options[k] === null) delete merged[k]; else merged[k] = options[k]; });
+  _awdCheckRecordRules('manage', merged);
+  if (merged.exportFormat !== undefined && formats && formats.indexOf(merged.exportFormat) === -1) fail('exportFormat ' + _awdShow(merged.exportFormat) + ' is not in formats (' + formats.join(', ') + ')');
+  // Everything is checked: apply. The managed value is what the app holds after the apply (a
+  // cleaned or trimmed value), so a later check never sees a difference the app itself made.
+  const apply = {};
+  Object.keys(options).forEach(k => { if (options[k] !== null) apply[k] = options[k]; });
+  if (formats && formats.indexOf(apply.exportFormat !== undefined ? apply.exportFormat : state.exportFormat) === -1) apply.exportFormat = formats[0];
+  _awdApplyQuietly(apply);
+  const held = _awdOptionValues();
+  const coerced = _awdCoerced(_awdPick(apply, Object.keys(apply).filter(k => Object.prototype.hasOwnProperty.call(merged, k))), _awdPick(held, Object.keys(merged)));
+  Object.keys(merged).forEach(k => { merged[k] = held[k]; });
+  _awdManaged = { host: spec.host !== undefined ? spec.host.trim() : _awdManaged.host, options: merged, hide: hide, formats: formats };
+  _awdRenderManaged();
+  return _awdWithCoerced(_awdManagedView(), coerced);
+}
+// Hides the managed parts and the format tabs outside the list, and puts a note where each hidden
+// part was. Released, every part shows again and the notes go.
+function _awdRenderManaged() {
+  document.querySelectorAll('.awd-managed-note').forEach(n => n.remove());
+  document.querySelectorAll('.awd-managed-hidden').forEach(n => n.classList.remove('awd-managed-hidden'));
+  if (!_awdManaged) return;
+  _awdManaged.hide.forEach(part => {
+    const els = _AWD_MANAGED_PARTS[part].els().filter(Boolean);
+    if (!els.length) return;
+    els.forEach(e => e.classList.add('awd-managed-hidden'));
+    const note = document.createElement('p');
+    note.className = 'awd-managed-note';
+    note.dataset.part = part;
+    note.textContent = _AWD_MANAGED_PARTS[part].label + ': set by ' + _awdManaged.host + '.';
+    els[0].parentNode.insertBefore(note, els[0]);
+  });
+  const formats = _awdManaged.formats;
+  document.querySelectorAll('.format-tab').forEach(t => { if (formats && formats.indexOf(t.dataset.format) === -1) t.classList.add('awd-managed-hidden'); });
+}
+// Sets back every managed option that moved, and the format when it left the list.
+function _awdEnforce(reason) {
+  if (!_awdManaged || _awdEnforcing) return;
+  try {
+    const now = _awdOptionValues();
+    const fix = {};
+    Object.keys(_awdManaged.options).forEach(k => { if (JSON.stringify(now[k]) !== JSON.stringify(_awdManaged.options[k])) fix[k] = _awdManaged.options[k]; });
+    const formats = _awdManaged.formats;
+    if (formats && fix.exportFormat === undefined && formats.indexOf(state.exportFormat) === -1) fix.exportFormat = formats[0];
+    const keys = Object.keys(fix);
+    if (!keys.length) return;
+    _awdApplyQuietly(_awdCopy(fix));
+    keys.forEach(k => _awdSetBacks.push({ key: k, from: now[k], to: _awdOrNull(_awdCopy(state[k])), reason: reason }));
+    if (_awdSetBacks.length > _AWD_SET_BACK_LIMIT) _awdSetBacks = _awdSetBacks.slice(-_AWD_SET_BACK_LIMIT);
+  } catch (e) {
+    console.warn('awd: set-back after ' + reason + ' failed: ' + (e && e.message || e));   // the app call itself already ran; a failed set-back must not turn it into an error
+  }
+}
+// The app entry points that can move a managed option. Each is rebound by name, as undo and redo
+// are above, so every caller (a click, a shortcut, a confirm callback, the facade) is covered.
+// Only the outermost guarded call checks (a workflow load runs applyWorkflowContext inside it), so
+// a set-back carries the reason the director would recognize. Unmanaged, the check returns at once.
+let _awdGuardDepth = 0;
+function _awdGuarded(original, reason) {
+  return function () {
+    _awdGuardDepth++;
+    try { return original.apply(this, arguments); } finally { if (--_awdGuardDepth === 0) _awdEnforce(reason); }
+  };
+}
+loadPreset = _awdGuarded(loadPreset, 'preset');
+deserializeWorkflow = _awdGuarded(deserializeWorkflow, 'workflow load');
+applyWorkflowContext = _awdGuarded(applyWorkflowContext, 'workflow context');
+clearCanvas = _awdGuarded(clearCanvas, 'new workflow');
+applyTeamSettingsImport = _awdGuarded(applyTeamSettingsImport, 'team settings import');
+setExportFormat = _awdGuarded(setExportFormat, 'format change');
+undo = _awdGuarded(undo, 'undo');
+redo = _awdGuarded(redo, 'redo');
+
 // The method registry: one entry per method. describe() and WebMCP publish name, description, and
 // inputSchema; args maps the one tool input object to the method's arguments.
 let _awdMethodsMemo = null;   // built from constants only, so once per page
@@ -17970,7 +18140,12 @@ function _awdBuildMethods() {
     verifyPaths: { type: 'array', items: { type: 'string' }, description: 'Replaces the verification paths.' },
     verifyNotes: { type: 'string' },
     telemetrySink: { type: 'string', enum: TELEMETRY_SINKS, description: 'Where run events go: the OTLP endpoint, an MCP tool the driving harness exposes, or both.' },
-    telemetryTool: { type: 'string', description: 'The MCP tool name for run events (mcp and both sinks).' }
+    telemetryTool: { type: 'string', description: 'The MCP tool name for run events (mcp and both sinks).' },
+    openSpecArtifacts: { type: 'boolean', description: 'Needs durableRecord true.' }, artifactPath: { type: 'string', description: 'The durable record path; empty means the default .workflow/{slug}.md.' },
+    verifyFailRun: { type: 'boolean' }, telemetryEnabled: { type: 'boolean' },
+    telemetryEndpoint: { type: 'string', description: 'The OTLP logs URL; empty means the environment variable.' }, telemetryService: { type: 'string' }, telemetryUser: { type: 'string', description: 'Empty means the orchestrator resolves the user at run start.' },
+    telemetryTags: { type: 'string', description: 'key:value pairs separated by commas.' },
+    mcpAtlassian: { type: 'boolean' }, mcpCodeSearch: { type: 'boolean' }, mcpDatadog: { type: 'boolean' }, mcpBrowser: { type: 'boolean' }, mcpGithub: { type: 'boolean' }, mcpCustom: { type: 'string' }
   };
   return [
     { name: 'listPresets', description: 'List the presets the sidebar offers, in sidebar order, as [{ id, name, description }].', inputSchema: none(), args: () => [] },
@@ -18001,7 +18176,7 @@ function _awdBuildMethods() {
     { name: 'setRequirements', description: 'Set the Requirements box as typing would. Returns the workflow summary.', inputSchema: text('The requirements text.'), args: i => [i.text] },
     { name: 'setContext', description: 'Set the Workflow Context box as typing would. Returns the workflow summary.', inputSchema: text('The workflow context text.'), args: i => [i.text] },
     { name: 'setName', description: 'Set the workflow name as typing would. Returns the workflow summary.', inputSchema: text('The workflow name.'), args: i => [i.text] },
-    { name: 'setOptions', description: 'Set sidebar options through their own handlers; an unknown key or an invalid value applies nothing. Returns the workflow summary.',
+    { name: 'setOptions', description: 'Set sidebar options through their own handlers; an unknown key, an invalid value, or a different value for a key a host manages applies nothing. Returns the workflow summary.',
       inputSchema: { type: 'object', properties: optionProps, additionalProperties: false }, args: i => [i] },
     { name: 'undo', description: 'Undo the last step (one facade call is one step). Returns the workflow summary.', inputSchema: none(), args: () => [] },
     { name: 'redo', description: 'Redo the last undone step. Returns the workflow summary.', inputSchema: none(), args: () => [] },
@@ -18016,9 +18191,14 @@ function _awdBuildMethods() {
     { name: 'pushPrompts', description: 'Add prompts to the Prompt Library; an existing title is skipped, never overwritten. Returns { added, skipped: [titles] }. Not an undo step and not allowed inside a batch.',
       inputSchema: one('prompts', { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, desc: { type: 'string' }, prompt: { type: 'string' } }, required: ['title', 'prompt'] } }), args: i => [i.prompts] },
     { name: 'getTeamSettings', description: 'Return the team settings object the Export menu writes: settings, saved workflows, org and user agents, prompts.', inputSchema: none(), args: () => [] },
+    { name: 'getOptions', description: 'Return the current value of every key setOptions takes, as one plain JSON object. Read it before a partial setOptions or manage call.', inputSchema: none(), args: () => [] },
+    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, New Workflow, undo, redo, a team settings import, or a format change, and logged), hide sidebar parts (memory, telemetry) behind a "set by" note, and limit the format tabs. A later call merges like an object spread: only the keys it names change, a null option unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
+      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in the note where a hidden part was.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
+      args: i => [i.release === true && Object.keys(i).length === 1 ? null : i] },
+    { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, or null when no host manages the page.', inputSchema: none(), args: () => [] },
     { name: 'importTeamSettings', description: 'Import a team settings object (format awd-team-settings) with the app rules: adopts only settings still at their defaults, adds workflows, agents and prompts that are not here yet, changes nothing a user already set. Returns { adopted, workflows, agents, prompts, summary }; the adopted settings are one undo step, the added library entries persist (and a storage failure part-way leaves the entries written before it; the adopted settings roll back). Not allowed inside a batch.', inputSchema: one('settings', { type: 'object', description: 'A team settings object as getTeamSettings returns it.' }), args: i => [i.settings] },
-    { name: 'batch', description: 'Run [{ tool, input }] entries in order as one undo step and return their results; when an entry throws, nothing from the batch stays applied. Not allowed inside: batch, undo, redo, pushAgents, pushPrompts, importTeamSettings.',
-      inputSchema: one('ops', { type: 'array', items: { type: 'object', properties: { tool: { type: 'string', description: 'A method name other than batch, undo, redo, pushAgents, pushPrompts, or importTeamSettings.' }, input: { type: 'object' } }, required: ['tool'] } }), args: i => [i.ops] }
+    { name: 'batch', description: 'Run [{ tool, input }] entries in order as one undo step and return their results; when an entry throws, nothing from the batch stays applied. Not allowed inside: batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, manage.',
+      inputSchema: one('ops', { type: 'array', items: { type: 'object', properties: { tool: { type: 'string', description: 'A method name other than batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, or manage.' }, input: { type: 'object' } }, required: ['tool'] } }), args: i => [i.ops] }
   ];
 }
 // One dispatcher for batch entries and WebMCP tools: the tool input object becomes the method arguments.
@@ -18069,7 +18249,11 @@ window.awd = {
   pushAgents: _awdMethod('pushAgents', _awdPushAgents),
   pushPrompts: _awdMethod('pushPrompts', _awdPushPrompts),
   getTeamSettings: _awdMethod('getTeamSettings', _awdGetTeamSettings),
-  importTeamSettings: _awdMethod('importTeamSettings', _awdImportTeamSettings)
+  importTeamSettings: _awdMethod('importTeamSettings', _awdImportTeamSettings),
+  // 1.2 additions (additive; see describe())
+  getOptions: _awdMethod('getOptions', _awdOptionValues),
+  manage: _awdMethod('manage', _awdManage),
+  managed: _awdMethod('managed', _awdManagedView)
 };
 
 // WebMCP: every catalog entry becomes a tool when the page's model context offers registerTool

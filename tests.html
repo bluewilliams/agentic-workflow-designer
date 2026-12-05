@@ -21916,8 +21916,8 @@ describe('Eval: agent API facade and WebMCP registration (pre-registered eval)',
 
 describe('Agent API facade (window.awd)', () => {
   const FORMATS = { prompt: 'genWorkflow', subagent: 'genSubAgents', teams: 'genAgentTeams', sdk: 'genAgentSDK', claude: 'genClaudePrompt' };
-  const READS = ['listPresets', 'getWorkflow', 'listNodes', 'listConnections', 'generate', 'explain', 'validate', 'describe', 'catalog', 'listAgents', 'listPrompts', 'getTeamSettings'];   // 1.1 added the last four
-  const MUTATORS = ['newWorkflow', 'loadPreset', 'setWorkflow', 'addNode', 'updateNode', 'deleteNode', 'connect', 'disconnect', 'addEval', 'removeEval', 'attachVerifier', 'attachSkeptic', 'detachLoop', 'setRequirements', 'setContext', 'setName', 'setOptions', 'undo', 'redo', 'autoWorkflow', 'setSources', 'pushAgents', 'pushPrompts', 'importTeamSettings'];   // 1.1 added the last five
+  const READS = ['listPresets', 'getWorkflow', 'listNodes', 'listConnections', 'generate', 'explain', 'validate', 'describe', 'catalog', 'listAgents', 'listPrompts', 'getTeamSettings', 'getOptions', 'managed'];   // 1.1 added catalog to getTeamSettings, 1.2 the last two
+  const MUTATORS = ['newWorkflow', 'loadPreset', 'setWorkflow', 'addNode', 'updateNode', 'deleteNode', 'connect', 'disconnect', 'addEval', 'removeEval', 'attachVerifier', 'attachSkeptic', 'detachLoop', 'setRequirements', 'setContext', 'setName', 'setOptions', 'undo', 'redo', 'autoWorkflow', 'setSources', 'pushAgents', 'pushPrompts', 'importTeamSettings', 'manage'];   // 1.1 added autoWorkflow to importTeamSettings, 1.2 added manage
   const SUMMARY_KEYS = 'connections,name,nodes,preset,slug,warnings';
   const NODE_KEYS = 'config,id,label,type,x,y';
   const CONN_KEYS = 'from,fromPort,id,label,to';
@@ -21967,10 +21967,10 @@ describe('Agent API facade (window.awd)', () => {
     expect(win.awd.version).toBe('1');
   }));
 
-  it('should list 37 unique catalog entries whose names are the facade methods and whose input schemas are objects', clean(() => {
+  it('should list 40 unique catalog entries whose names are the facade methods and whose input schemas are objects', clean(() => {
     const cat = win.awd.describe();
     const methods = Object.keys(win.awd).filter(k => typeof win.awd[k] === 'function').sort();
-    expect(cat.length).toBe(37);
+    expect(cat.length).toBe(40);
     expect(cat.map(e => e.name).sort().join(',')).toBe(methods.join(','));
     expect(methods.join(',')).toBe(READS.concat(MUTATORS, ['batch']).sort().join(','));
     cat.forEach(e => {
@@ -23658,6 +23658,196 @@ describe('Director decisions: the record keeps the trail of answers that changed
     expect(win.awd.describe().find(e => e.name === 'setOptions').inputSchema.properties.recordDirectorDecisions.type).toBe('boolean');
     expect(win.awd.catalog().options.includes('recordDirectorDecisions')).toBe(true);
   });
+});
+
+describe('Agent API facade 1.2: every sidebar option, a read-back, and settings a host manages', () => {
+  const A = () => win.awd;
+  const el = id => win.document.getElementById(id);
+  const all = sel => [...win.document.querySelectorAll(sel)];
+  const shown = node => !!node && win.getComputedStyle(node).display !== 'none';
+  const shownTabs = () => all('.format-tab').filter(shown).map(t => t.dataset.format).join(',');
+  const marks = () => all('.awd-managed-note, .awd-managed-hidden').length;
+  const keysOf = o => Object.keys(o).sort().join(',');
+  const failure = fn => { try { fn(); } catch (e) { return e.message; } return ''; };
+  const ADDED = ['openSpecArtifacts', 'artifactPath', 'verifyFailRun', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryUser', 'telemetryTags', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub', 'mcpCustom'];
+  const BASE = { exportFormat: 'prompt', memoryEnabled: true, durableRecord: true, consumeRecords: true, recordDirectorDecisions: true, openSpecArtifacts: false, artifactPath: '', verifyFailRun: true,
+    telemetryEnabled: false, telemetryEndpoint: '', telemetryService: '', telemetryUser: '', telemetryTags: '', telemetrySink: 'otlp', telemetryTool: '',
+    mcpAtlassian: true, mcpCodeSearch: false, mcpDatadog: false, mcpBrowser: false, mcpGithub: false, mcpCustom: '' };
+  const ENDPOINT = 'https://collector.example.com/v1/logs';
+  function tidy() {
+    A().manage(null);
+    win.__autoConfirm = true; win.confirm = () => true;
+    resetState(); win.render();
+    A().setOptions(BASE);
+    win.clearUndo(); win.cancelPendingSaves();
+    ['awd_prefs', 'awd_autosave'].forEach(k => win.localStorage.removeItem(k));
+  }
+  // The harness skips afterEach when a test throws, so every test also tidies in a finally.
+  const clean = fn => async () => { tidy(); try { await fn(); } finally { tidy(); } };
+
+  it('setOptions sets every 1.2 option through its control, getOptions reads each back, the prompt carries them, and one undo restores them all', clean(() => {
+    A().loadPreset('feature'); win.clearUndo();
+    const before = A().getOptions();
+    const want = { openSpecArtifacts: true, artifactPath: '.workflow/custom.md', verifyFailRun: false, telemetryEnabled: true, telemetryEndpoint: ENDPOINT, telemetryService: 'svc-a',
+      telemetryUser: 'dev@example.com', telemetryTags: 'env:test, team:qa', mcpAtlassian: false, mcpCodeSearch: true, mcpDatadog: true, mcpBrowser: true, mcpGithub: true, mcpCustom: 'Use the docs server.' };
+    const r = A().setOptions(want);
+    expect(r.coerced === undefined).toBe(true);
+    const got = A().getOptions();
+    ADDED.forEach(k => expect(k + ':' + JSON.stringify(got[k])).toBe(k + ':' + JSON.stringify(want[k])));
+    expect([el('openSpecArtifactsToggle').checked, el('artifactPathInput').value, el('verifyFailRunToggle').checked, el('telemetryToggle').checked, el('telemetryEndpoint').value,
+      el('telemetryService').value, el('telemetryUser').value, el('telemetryTags').value, el('mcpAtlassianToggle').checked, el('mcpGithubToggle').checked, el('mcpCustomNotes').value].join('|'))
+      .toBe('true|.workflow/custom.md|false|true|' + ENDPOINT + '|svc-a|dev@example.com|env:test, team:qa|false|true|Use the docs server.');
+    const prompt = A().generate('subagent');
+    ['.workflow/custom.md', ENDPOINT, 'svc-a', 'dev@example.com'].forEach(s => expect(s + ':' + prompt.includes(s)).toBe(s + ':true'));
+    expect(win.undoDepth()).toBe(1);
+    A().undo();
+    expect(JSON.stringify(A().getOptions())).toBe(JSON.stringify(before));
+    expect(el('telemetryUser').value + '|' + el('mcpGithubToggle').checked).toBe('|false');
+  }));
+
+  it('getOptions returns a plain JSON copy of every setOptions key that setOptions takes back unchanged', clean(() => {
+    const o = A().getOptions();
+    expect(Object.keys(o).join(',')).toBe(A().catalog().options.join(','));
+    expect(keysOf(o)).toBe(keysOf(A().describe().find(e => e.name === 'setOptions').inputSchema.properties));
+    const text = JSON.stringify(o);
+    A().setOptions(o);
+    expect(win.undoDepth()).toBe(0);
+    o.verifyPaths.push('mutated.md'); o.memoryEnabled = !o.memoryEnabled;
+    expect(JSON.stringify(A().getOptions())).toBe(text);
+  }));
+
+  it('setOptions refuses a wrong type for a 1.2 key and OpenSpec artifacts without the record, and applies no key of that call', clean(() => {
+    const before = JSON.stringify(A().getOptions());
+    [[{ telemetryUser: 7 }, 'telemetryUser must be a string'], [{ mcpGithub: 'yes' }, 'mcpGithub must be true or false'],
+      [{ durableRecord: false, openSpecArtifacts: true, mcpGithub: true }, 'openSpecArtifacts true needs durableRecord true']].forEach(([opts, needle]) => {
+      const msg = failure(() => A().setOptions(opts));
+      expect(needle + ':' + (msg.indexOf('awd: setOptions:') === 0 && msg.includes(needle))).toBe(needle + ':true');
+    });
+    expect(JSON.stringify(A().getOptions()) === before && win.undoDepth() === 0).toBe(true);
+  }));
+
+  it('a page that no host manages shows the memory section, the telemetry switch, and all five format tabs, with no note', clean(() => {
+    expect(A().managed()).toBe(null);
+    expect(shown(win.sectionEl('memory-durable-record')) + '|' + shown(el('telemetryToggleRow'))).toBe('true|true');
+    expect(shownTabs()).toBe('prompt,subagent,teams,sdk,claude');
+    expect(marks()).toBe(0);
+  }));
+
+  it('manage holds the named options, hides the memory and telemetry parts behind a note naming the host, and limits the format tabs, without an undo step', clean(() => {
+    A().loadPreset('feature'); A().setOptions({ exportFormat: 'sdk' }); win.clearUndo();
+    const r = A().manage({ host: 'example-host', options: { telemetryEnabled: true, telemetryEndpoint: ENDPOINT, telemetryTags: 'run:r1, source:model-reported', openSpecArtifacts: false, recordDirectorDecisions: true },
+      hide: ['memory', 'telemetry'], formats: ['prompt', 'subagent', 'teams'] });
+    expect(keysOf(r)).toBe('formats,hide,host,options,setBacks');
+    expect(r.host + '|' + r.hide.join(',') + '|' + r.formats.join(',') + '|' + r.setBacks.length).toBe('example-host|memory,telemetry|prompt,subagent,teams|0');
+    expect(JSON.stringify(A().managed())).toBe(JSON.stringify(r));
+    expect(win.undoDepth()).toBe(0);
+    expect(win.state.exportFormat + '|' + win.document.querySelector('.format-tab.active').dataset.format).toBe('prompt|prompt');   // sdk left the list: the first offered format
+    expect(shownTabs()).toBe('prompt,subagent,teams');
+    expect(shown(win.sectionEl('memory-durable-record')) + '|' + shown(el('telemetryToggleRow')) + '|' + shown(el('telemetryFields'))).toBe('false|false|false');
+    expect(all('.awd-managed-note').map(n => n.dataset.part + '=' + n.textContent).join('|')).toBe('memory=Memory & Durable Record: set by example-host.|telemetry=Run telemetry: set by example-host.');
+    expect(all('.awd-managed-note').every(shown)).toBe(true);
+    ['prompt', 'subagent', 'teams'].forEach(f => expect(f + ':' + A().generate(f).includes(ENDPOINT)).toBe(f + ':true'));
+  }));
+
+  it('a later manage call merges like a spread: only named keys change, null unlocks a key, and hide and formats change only when given', clean(() => {
+    A().manage({ host: 'example-host', options: { telemetryEnabled: true, telemetryTags: 'a:1' }, hide: ['telemetry'], formats: ['prompt', 'subagent'] });
+    const r = A().manage({ options: { telemetryTags: 'b:2', mcpGithub: true } });
+    expect(JSON.stringify(r.options)).toBe(JSON.stringify({ telemetryEnabled: true, telemetryTags: 'b:2', mcpGithub: true }));
+    expect(r.host + '|' + r.hide.join(',') + '|' + r.formats.join(',')).toBe('example-host|telemetry|prompt,subagent');
+    expect(win.state.telemetryTags + '|' + win.state.mcpGithub).toBe('b:2|true');
+    const r2 = A().manage({ options: { telemetryTags: null }, hide: [], formats: null });
+    expect(Object.keys(r2.options).join(',') + '|' + r2.hide.length + '|' + r2.formats).toBe('telemetryEnabled,mcpGithub|0|null');
+    expect(marks() + '|' + shownTabs()).toBe('0|prompt,subagent,teams,sdk,claude');
+    A().setOptions({ telemetryTags: 'c:3' });   // unlocked
+    expect(win.state.telemetryTags).toBe('c:3');
+  }));
+
+  it('manage reports a value the app cleaned as coerced and holds the cleaned value', clean(() => {
+    const r = A().manage({ host: 'example-host', options: { telemetryTags: '  `env:x`  ' } });
+    expect(JSON.stringify(r.coerced)).toBe(JSON.stringify([{ key: 'telemetryTags', requested: '  `env:x`  ', actual: 'env:x' }]));
+    expect(r.options.telemetryTags).toBe('env:x');
+    A().newWorkflow();
+    expect(A().managed().setBacks.length).toBe(0);
+  }));
+
+  it('manage refuses a bad spec with an awd: manage error and changes nothing', clean(() => {
+    const before = JSON.stringify(A().getOptions());
+    [[{ options: { telemetryEnabled: true } }, 'the first call must name the host'], [{ host: ' ' }, 'host must be'], ['example-host', 'expects'],
+      [{ host: 'h', lock: true }, 'unknown key "lock"'], [{ host: 'h', hide: ['canvas'] }, 'unknown part "canvas"'], [{ host: 'h', formats: ['nope'] }, 'unknown format "nope"'],
+      [{ host: 'h', formats: [] }, 'non-empty array'], [{ host: 'h', options: { exportFormat: 'sdk' }, formats: ['prompt'] }, 'is not in formats'],
+      [{ host: 'h', options: { memoryEnabled: false, durableRecord: true } }, 'durableRecord true needs memoryEnabled true'], [{ host: 'h', options: { effort: 'turbo' } }, 'unknown effort']].forEach(([spec, needle]) => {
+      const msg = failure(() => A().manage(spec));
+      expect(needle + ':' + (msg.indexOf('awd: manage:') === 0 && msg.includes(needle))).toBe(needle + ':true');
+    });
+    expect(A().managed()).toBe(null);
+    expect(JSON.stringify(A().getOptions()) === before && marks() === 0 && win.undoDepth() === 0).toBe(true);
+  }));
+
+  it('setOptions refuses a different value for a managed key or a format outside the list, names the host, and accepts the held value', clean(() => {
+    A().manage({ host: 'example-host', options: { telemetryEnabled: true }, formats: ['prompt', 'subagent'] });
+    const m1 = failure(() => A().setOptions({ telemetryEnabled: false, approvePlan: true }));
+    expect(m1.indexOf('awd: setOptions: telemetryEnabled is managed by example-host') === 0).toBe(true);
+    const m2 = failure(() => A().setOptions({ exportFormat: 'sdk' }));
+    expect(m2.includes('not offered while example-host manages the page')).toBe(true);
+    expect(win.state.approvePlan + '|' + win.state.exportFormat + '|' + win.undoDepth()).toBe('false|prompt|0');
+    A().setOptions({ telemetryEnabled: true, approvePlan: true });
+    expect(win.state.approvePlan).toBe(true);
+  }));
+
+  it('a managed option moved by a workflow load, New Workflow, a team settings import, undo, redo, or a format change is set back and logged', clean(() => {
+    const last = () => { const b = A().managed().setBacks; return JSON.stringify(b[b.length - 1]); };
+    A().loadPreset('feature'); win.clearUndo();
+    const saved = A().getWorkflow();
+    A().setOptions({ mcpCodeSearch: true });        // the oldest undo step: it carries mcpCodeSearch false
+    A().manage({ host: 'example-host', options: { memoryEnabled: true, durableRecord: true, mcpGithub: true, mcpCodeSearch: true, artifactPath: '.workflow/run-1.md' }, formats: ['prompt', 'subagent', 'teams'] });
+    expect(A().managed().setBacks.length).toBe(0);
+
+    A().setWorkflow(Object.assign(saved, { memoryEnabled: false }));
+    expect(win.state.memoryEnabled + '|' + win.state.durableRecord + '|' + el('memoryToggle').checked).toBe('true|true|true');
+    expect(A().managed().setBacks.filter(b => b.reason === 'workflow load').map(b => b.key).sort().join(',')).toBe('artifactPath,durableRecord,memoryEnabled');
+
+    A().newWorkflow();
+    expect(win.state.mcpGithub + '|' + win.state.artifactPath + '|' + el('mcpGithubToggle').checked).toBe('true|.workflow/run-1.md|true');
+    expect(A().managed().setBacks.filter(b => b.reason === 'new workflow').map(b => b.key).sort().join(',')).toBe('artifactPath,mcpGithub');   // New Workflow turns mcpCodeSearch on, the value already held
+
+    A().importTeamSettings({ format: 'awd-team-settings', version: 1, settings: { memoryEnabled: false } });
+    expect(win.state.memoryEnabled + '|' + win.state.durableRecord).toBe('true|true');
+    expect(A().managed().setBacks.some(b => b.reason === 'team settings import' && b.key === 'memoryEnabled' && b.from === false && b.to === true)).toBe(true);
+
+    win.setExportFormat('sdk');                    // the format advice link and the tab buttons call it by name
+    expect(win.state.exportFormat).toBe('prompt');
+    expect(last()).toBe(JSON.stringify({ key: 'exportFormat', from: 'sdk', to: 'prompt', reason: 'format change' }));
+
+    while (win.undoDepth() > 0) A().undo();       // back past the step that set mcpCodeSearch
+    expect(win.state.mcpCodeSearch).toBe(true);
+    expect(A().managed().setBacks.some(b => b.reason === 'undo' && b.key === 'mcpCodeSearch')).toBe(true);
+    A().manage({ options: { mcpCodeSearch: false } });
+    A().redo();
+    expect(win.state.mcpCodeSearch).toBe(false);
+    expect(last()).toBe(JSON.stringify({ key: 'mcpCodeSearch', from: true, to: false, reason: 'redo' }));
+  }));
+
+  it('manage(null) and { release: true } release everything: every part shows again, the values stay, and managed() returns null', clean(() => {
+    const spec = { host: 'example-host', options: { telemetryEnabled: true }, hide: ['memory', 'telemetry'], formats: ['subagent'] };
+    A().manage(spec);
+    expect(A().manage(null)).toBe(null);
+    expect(A().managed() + '|' + marks() + '|' + shownTabs() + '|' + win.state.telemetryEnabled).toBe('null|0|prompt,subagent,teams,sdk,claude|true');
+    expect(shown(win.sectionEl('memory-durable-record')) + '|' + shown(el('telemetryToggleRow'))).toBe('true|true');
+    A().manage(spec);
+    expect(JSON.parse(win._awdToolResult('manage', { release: true }).content[0].text)).toBe(null);   // the WebMCP tool input for a release
+    expect(A().managed() + '|' + marks()).toBe('null|0');
+    A().setOptions({ telemetryEnabled: false });  // released: the key is free again
+    expect(win.state.telemetryEnabled).toBe(false);
+  }));
+
+  it('manage cannot run inside a batch, and a batch that sets a managed key to another value applies nothing', clean(() => {
+    const m1 = failure(() => A().batch([{ tool: 'manage', input: { host: 'example-host' } }]));
+    expect(m1).toBe('awd: batch: entry 0 (manage) failed: manage cannot run inside a batch');
+    A().manage({ host: 'example-host', options: { mcpGithub: true } });
+    const m2 = failure(() => A().batch([{ tool: 'setName', input: { text: 'half' } }, { tool: 'setOptions', input: { mcpGithub: false } }]));
+    expect(m2.includes('mcpGithub is managed by example-host')).toBe(true);
+    expect(el('workflowName').value === 'half').toBe(false);
+  }));
 });
 
 document.getElementById('app').addEventListener('load', function() {

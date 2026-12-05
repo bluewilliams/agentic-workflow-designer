@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-05 - agent-api-facade-1-2 - setOptions reaches every sidebar setting, getOptions reads them back, and manage lets a host hold settings, hide their parts behind a note, limit the format tabs, and see every set-back - .workflow/agent-api-facade-1-2.md
 2026-12-05 - default-format-sub-agents - format advice points to Sub-Agents; Workflow for 1-2 linear agents, Agent Teams for 12+ agents with a parallel block, and a judgment hint for Agent Teams on any smaller parallel block - .workflow/default-format-sub-agents.md
 2026-12-05 - self-improvement-loop - the record gains three optional sections: What changes, Assumptions, Run anomalies; Review focus is written only where it lowers what a reader must look at closely - .workflow/self-improvement-loop.md
 2026-12-04 - self-improvement-loop - Keep items apart: one-per-line items are list items (checkbox or bullet) and ids lead in bold, so a record does not collapse into one paragraph in a viewer; form only - .workflow/self-improvement-loop.md
