@@ -9040,6 +9040,69 @@ describe('Live Run Monitor core', () => {
 });
 
 // ─── Suite 12g: Live Run Monitor emissions (two-tier progress conventions) ────
+describe('Live Run Monitor helpers: unique watch names, clipboard copies, and record jumps', () => {
+  let toasts = [], realToast = null, realWrite = null, realWatches = null;
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  beforeEach(() => {
+    toasts = []; realToast = win.showToast; win.showToast = m => { toasts.push(String(m)); };
+    realWrite = win.navigator.clipboard.writeText; realWatches = win.runMonitor.watches; win.runMonitor.watches = [];
+  });
+  afterEach(() => { win.showToast = realToast; win.navigator.clipboard.writeText = realWrite; win.runMonitor.watches = realWatches; });
+  it('a second and third watch of the same folder name get -2 and -3, and a folder with no name is called run', () => {
+    expect(win.monitorWatchName('.workflow')).toBe('.workflow');
+    win.runMonitor.watches.push({ name: '.workflow' });
+    expect(win.monitorWatchName('.workflow')).toBe('.workflow-2');
+    win.runMonitor.watches.push({ name: '.workflow-2' });
+    expect(win.monitorWatchName('.workflow')).toBe('.workflow-3');
+    expect(win.monitorWatchName('')).toBe('run');
+  });
+  it('copying a nudge says it was copied, says copy failed when the clipboard refuses or throws, and an empty nudge does nothing', async () => {
+    win.monitorCopyNudge('');
+    expect(toasts).toEqual([]);
+    let copied = '';
+    win.navigator.clipboard.writeText = t => { copied = t; return Promise.resolve(); };
+    win.monitorCopyNudge('Tick the completed tasks.');
+    await tick(); await tick();
+    expect(copied).toBe('Tick the completed tasks.');
+    expect(toasts.pop()).toBe('Nudge copied - paste it into the running session');
+    win.navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+    win.monitorCopyNudge('x');
+    await tick(); await tick();
+    expect(toasts.pop()).toBe('Copy failed - select the text manually');
+    win.navigator.clipboard.writeText = () => { throw new Error('no clipboard'); };
+    win.monitorCopyNudge('x');
+    expect(toasts.pop()).toBe('Copy failed - select the text manually');
+  });
+  it('copying the memory path tells the user how to paste it, and points at the path shown when the copy fails', async () => {
+    let copied = '';
+    win.navigator.clipboard.writeText = t => { copied = t; return Promise.resolve(); };
+    win.monitorCopyPath();
+    await tick(); await tick();
+    expect(copied).toBe(win.monitorMemoryParentPath());
+    expect(toasts.pop()).toBe('workflow-memory path copied - press Cmd+Shift+G in the picker and paste it');
+    win.navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+    win.monitorCopyPath();
+    await tick(); await tick();
+    expect(toasts.pop()).toBe('Copy failed - the path is shown below the button');
+    win.navigator.clipboard.writeText = () => { throw new Error('no clipboard'); };
+    win.monitorCopyPath();
+    expect(toasts.pop()).toBe('Copy failed - the path is shown below the button');
+  });
+  it('a record link scrolls to its heading, and an anchor with other characters or no heading is ignored', () => {
+    const panel = win.document.getElementById('monitorPanel');
+    const heading = win.document.createElement('h3');
+    heading.id = 'mr-approach';
+    let scrolled = 0;
+    heading.scrollIntoView = () => { scrolled++; };
+    panel.appendChild(heading);
+    win.monitorRecordJump('approach');
+    win.monitorRecordJump('approach"]');
+    win.monitorRecordJump('nowhere');
+    heading.remove();
+    expect(scrolled).toBe(1);
+  });
+});
+
 describe('Monitor Record tab: the run\'s durable record, rendered and current, with no click', () => {
   const reset = () => {
     const rm = win.runMonitor;
