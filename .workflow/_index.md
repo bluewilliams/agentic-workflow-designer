@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## agent-api-facade-1-3
+
+- record: .workflow/agent-api-facade-1-3.md
+- intent: 24 additive `window.awd` methods so a headless host needs nothing else (exportPlan/loadPlan with the managed spec, advise, runPlan, explain per step, the Export documents, importWorkflow, ingestRunReports, estimateTokens, scanSecrets, the Prompt and Agent Libraries, refine/plan prompts, acceptance criteria, fork/research/route-back helpers, autoLayout, feedMonitor); host-only setOptions switch telemetryEndpointFromClaudeSettings (blank endpoint also reads the Claude Code settings file); setOptions verifyFailRun refreshes the status line
+- files: index.html (facade block 1.3, buildRefinePromptText/buildPlanPromptText/fillLibPrompt factored out, runTelemetryHint, Explain telemetry row, run monitor fed watch), tests.html (Agent API facade 1.3 suite; method pin 40 -> 64), README.md
+- status: current | date: 2026-12-05 | related: .workflow/agent-api-facade-1-2.md (extends)
+
 ## agent-api-facade-1-2
 
 - record: .workflow/agent-api-facade-1-2.md

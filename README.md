@@ -445,7 +445,7 @@ An agent that reaches the designer's page builds and reads workflows through one
 | `listNodes()` | none | `[{ id, type, label, x, y, config }]` |
 | `listConnections()` | none | `[{ id, from, to, label, fromPort }]` |
 | `generate(format)` | `prompt`, `subagent`, `teams`, `sdk`, or `claude` | the text Copy ships for that format (`""` with no nodes); the format tab and the state do not change |
-| `explain(format)` | a format id | `[{ part, status, reason, snippet }]` |
+| `explain(format, nodeId)` | a format id; optional: one step's id | `[{ part, status, reason, snippet }]` (one step's rows with `nodeId`) |
 | `validate()` | none | the Review warnings as `[{ type, msg }]` |
 | `describe()` | none | the tool catalog: `[{ name, description, inputSchema }]` |
 | `newWorkflow()` | none | the workflow summary (no confirm dialog) |
@@ -464,10 +464,10 @@ An agent that reaches the designer's page builds and reads workflows through one
 | `setRequirements(text)` | text | the workflow summary |
 | `setContext(text)` | text | the workflow summary |
 | `setName(text)` | text | the workflow summary |
-| `setOptions({ ... })` | any of exportFormat, memoryEnabled, durableRecord, consumeRecords, approvePlan, clarifyFirst, recordDirectorDecisions, defaultModel, effort, verifyPaths, verifyNotes, telemetrySink (`otlp`, `mcp`, `both`), telemetryTool, openSpecArtifacts, artifactPath, verifyFailRun, telemetryEnabled, telemetryEndpoint, telemetryService, telemetryUser, telemetryTags, mcpAtlassian, mcpCodeSearch, mcpDatadog, mcpBrowser, mcpGithub, mcpCustom | the workflow summary |
+| `setOptions({ ... })` | any of exportFormat, memoryEnabled, durableRecord, consumeRecords, approvePlan, clarifyFirst, recordDirectorDecisions, defaultModel, effort, verifyPaths, verifyNotes, telemetrySink (`otlp`, `mcp`, `both`), telemetryTool, openSpecArtifacts, artifactPath, verifyFailRun, telemetryEnabled, telemetryEndpoint, telemetryService, telemetryUser, telemetryTags, mcpAtlassian, mcpCodeSearch, mcpDatadog, mcpBrowser, mcpGithub, mcpCustom, telemetryEndpointFromClaudeSettings | the workflow summary |
 | `undo()` | none | the workflow summary |
 | `redo()` | none | the workflow summary |
-| `batch(ops)` | `[{ tool, input }]`, where `tool` is a method name other than `batch`, `undo`, `redo`, `pushAgents`, `pushPrompts`, `importTeamSettings`, or `manage` | one result per entry |
+| `batch(ops)` | `[{ tool, input }]`, where `tool` is a method name other than `batch`, `undo`, `redo`, `pushAgents`, `pushPrompts`, `importTeamSettings`, `manage`, `loadPlan`, `ingestRunReports`, or `feedMonitor` | one result per entry |
 | `catalog()` | none | the vocabularies: node types with config defaults, agent types with default tools, models, tools, effort and depth levels, formats, writing styles, input sources, parallel strategies, delivery formats, branching, eval options, the option and source keys, presets |
 | `autoWorkflow(text)` | optional requirement text; without it the Requirements box is used | the workflow summary (the Auto Workflow button: builds a canvas by intent, replacing the current one) |
 | `setSources({ ... })` | any of repositories `[{ path, branch }]`, rulesPaths, productDocPaths, appSourcePath, appSourceBranch, appSourceAccess, uiContextNotes | the workflow summary |
@@ -477,6 +477,29 @@ An agent that reaches the designer's page builds and reads workflows through one
 | `pushPrompts(prompts)` | `[{ title, desc, prompt }]` | `{ added, skipped }` (an existing title is skipped, never overwritten) |
 | `getTeamSettings()` | none | the team settings object the Export menu writes |
 | `importTeamSettings(settings)` | a team settings object | `{ adopted, workflows, agents, prompts, summary }` |
+| `exportPlan()` | none | the plan: `{ version, name, requirements, context, options, sources, workflow }`, plus `managed` while a host holds settings |
+| `loadPlan(plan)` | a plan as `exportPlan()` returns it | the workflow summary; every format then generates exactly what it did when the plan was exported |
+| `advise()` | none | `{ warnings, suggestions, attention, formatRecommendation }` |
+| `runPlan(format)` | a format id | the orchestrator run order the Explain view shows |
+| `explainReport(format)` | a format id | the Explain report (Markdown) Export writes |
+| `handoffBundle()` | none | the handoff bundle (Markdown) Export writes |
+| `openSpecSchema()` | none | the OpenSpec schema export, file name to text |
+| `exportWorkflow()` | none | the workflow file Export writes |
+| `importWorkflow(text)` | designer JSON (raw or fenced), a document with an `awd:meta` schema, or a foreign OpenSpec schema | the workflow summary plus `kind` and `adopted` |
+| `tuningPrompt()` | none | the Tuning Prompt text |
+| `ingestRunReports(text)` | text with `awd:run` fences | the ingest result and this workflow's reports |
+| `estimateTokens(text)` | optional text; without it, the current prompt | the token estimate the prompt panel shows |
+| `scanSecrets(text)` | text | the findings Copy warns about |
+| `listPromptLibrary()` | none | `[{ category, requires, prompts: [{ title, desc, inputs }] }]` |
+| `renderLibraryPrompt(category, title, values)` | a category, a title, input values in order | the prompt text with its inputs filled |
+| `addAgentFromLibrary(id)` | an Agent Library id | the node summary |
+| `refinePrompt()` / `planPrompt()` | none (the Requirements box) | the prompt text the Refine and Plan buttons copy |
+| `acceptanceCriteria(text)` | optional text; without it, the Requirements box | the acceptance criteria the designer reads |
+| `addBranch(forkId)` | a parallel fork id | the workflow summary plus `added` |
+| `setResearchMode(forkId, mode, options, evaluationBias)` | a fork id and a research mode | the fork node summary |
+| `setRouteBack(decisionId, targetId)` | a review-loop gate and a step | the gate node summary |
+| `autoLayout()` | none | the workflow summary |
+| `feedMonitor({ run, files })` | a run name and `{ name: { text, mtime } }` | `{ tasks, agents }` |
 | `getOptions()` | none | the current value of every key `setOptions` takes, as one plain JSON object |
 | `manage({ host, options, hide, formats })` | a host name (first call), `setOptions` keys to hold (`null` unlocks one), parts to hide (`memory`, `telemetry`), the format tabs to offer (`null` offers all); `null` or `{ release: true }` releases | `{ host, options, hide, formats, setBacks }`, plus `coerced` for a value the app cleaned; `null` when released |
 | `managed()` | none | `{ host, options, hide, formats, setBacks: [{ key, from, to, reason }] }`, or `null` when no host manages the page |
@@ -490,6 +513,8 @@ Every mutating call is one undo step. The toolbar Undo and Redo, Ctrl+Z, Ctrl+Sh
 **1.2 additions (the version stays `"1"`).** `setOptions` reaches every sidebar setting that is not a source (`setSources`) or a workflow default: the OpenSpec switch and the record path, the run gate, the run telemetry fields, and the MCP switches. `openSpecArtifacts` true needs `durableRecord` true, as the sidebar enforces. `getOptions()` reads every one of those keys back, so a caller can read the current state before it sends a partial update.
 
 `manage(spec)` is for a host that opens the designer for its own runs and needs some settings fixed. It holds the named options at their values, hides the Memory & Durable Record section and the run telemetry fields behind a note that names the host ("Run telemetry: set by ..."), and limits the format tabs. A later call merges into the spec like an object spread: it changes or adds only the options it names, an option set to `null` is unlocked, and `hide` or `formats` replace their list only when present. The first call must name `host`. While a host manages the page, a preset, a workflow load, New Workflow, undo, redo, a team settings import, or a format change can still move a held option; it is set back at once, and `managed().setBacks` logs each one as `{ key, from, to, reason }` (the newest 100 are kept). `setOptions` with a different value for a held key, or a format outside the list, fails with an `awd:` error that names the host. `manage` is not an undo step and cannot run inside a batch. `manage(null)` (the WebMCP tool input is `{ release: true }`) releases everything: every part shows again, and the values stay as they are. `generate` still returns any of the five formats. Nothing is persisted, so a page that no host manages looks and behaves as before.
+
+**1.3 additions (the version stays `"1"`).** A host that boots the page headless can now do everything through `window.awd` and never call app functions. `exportPlan()` and `loadPlan(plan)` carry the complete input to prompt generation (options, sources, name, requirements, context, workflow, and a managed spec with its set-back log), so a plan stored on disk and loaded later gives identical output. The Export menu's documents, the advisor, the run order, Import (paste), run report ingestion, the token estimate, the secret scan, the Prompt Library, the Agent Library, the Refine and Plan prompts, the fork, research-mode and route-back helpers, Auto Layout, and a host-fed Live Run Monitor each have a method. `loadPlan`, `ingestRunReports` and `feedMonitor` are not undo steps and cannot run inside a batch. `setOptions` also takes `telemetryEndpointFromClaudeSettings`, a host-only switch (no sidebar control, never saved): with it on and the endpoint blank, the prompt tells the orchestrator to read `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` from the environment, else that one key from the `env` block of the Claude Code settings file. Off, the prompt reads the environment only, as before.
 
 Errors are `Error` instances whose message starts with `awd:` and names the method and the bad value (for example `awd: loadPreset: unknown preset id "nope" (one of feature, ...)`), so an agent can repair its call. A call that throws changes nothing.
 

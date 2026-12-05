@@ -2238,7 +2238,9 @@ function runTelemetryHint() {
   const tool = telemetryClean(state.telemetryTool);
   const otlpWhere = endpoint
     ? 'Endpoint: `' + endpoint + '`.'
-    : 'Endpoint: the URL in the `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` environment variable (the standard OpenTelemetry setting); if it is unset, skip ' + (sink === 'both' ? 'the endpoint' : 'telemetry entirely') + ' and say so once.';
+    : state.telemetryEndpointFromClaudeSettings
+      ? 'Endpoint: the URL in the `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` environment variable (the standard OpenTelemetry setting); when the environment does not have it, read that one key from the `env` block of the Claude Code settings file (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`) once at run start, and read nothing else from that file; if neither has it, skip ' + (sink === 'both' ? 'the endpoint' : 'telemetry entirely') + ' and say so once.'
+      : 'Endpoint: the URL in the `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` environment variable (the standard OpenTelemetry setting); if it is unset, skip ' + (sink === 'both' ? 'the endpoint' : 'telemetry entirely') + ' and say so once.';
   const mcpWhere = 'MCP sink: ' + (tool ? 'call the `' + tool + '` tool' : 'call the tool the harness driving this run exposes for run events (it names that tool in its own instructions)') + ' once per event, with the record below as the tool input (a JSON object, not a string); if that tool is not available in this session, ' + (sink === 'both' ? 'the endpoint still gets every event' : 'the memory log line and the run-report fence are the fallback') + ', and say so once.';
   const where = sink === 'otlp' ? otlpWhere : sink === 'mcp' ? mcpWhere : otlpWhere + ' ' + mcpWhere;
   const transport = sink === 'mcp'
@@ -3418,6 +3420,7 @@ let state = {
   telemetrySink: 'otlp',    // where run events go: 'otlp' (the collector), 'mcp' (a tool the driving harness exposes), or 'both'
   telemetryTool: '',        // the MCP tool name for the 'mcp' and 'both' sinks
   telemetryUser: '',
+  telemetryEndpointFromClaudeSettings: false,   // host-only (awd.setOptions, no sidebar control, never saved): with a blank endpoint the prompt also reads the Claude Code settings file
   mcpGithub: false,
   mcpAtlassian: true,
   mcpCodeSearch: true,
@@ -4103,6 +4106,7 @@ function toggleTelemetry() {
   updatePrompt();
   savePrefs();
 }
+
 function renderTelemetryFields() {
   const f = $('telemetryFields');
   if (f) f.style.display = state.telemetryEnabled ? '' : 'none';
@@ -8323,34 +8327,45 @@ function closePlibInput() {
   $('plibInputOverlay').classList.remove('show');
   _plibPending = null;
 }
-function confirmPlibInput() {
-  if (!_plibPending) return;
-  const p = effectivePromptLib()[_plibPending.catIdx].prompts[_plibPending.idx];
+// Fill a library prompt's inputs: values are in plibInputList order (a checkbox takes true/false).
+// Returns { text } or { missing: index } for the first required input left empty.
+function fillLibPrompt(p, values) {
   const inputs = plibInputList(p);
-  const box = $('plibInputFields');
   let text = p.prompt;
   for (let i = 0; i < inputs.length; i++) {
     const f = inputs[i];
-    const el = box.querySelector('[data-plib-idx="' + i + '"]');
     if (f.kind === 'checkbox') {
       // a checkbox substitutes its on/off text and never blocks the copy
-      text = text.split(f.find).join(el && el.checked ? (f.on || 'yes') : (f.off || ''));
+      text = text.split(f.find).join(values[i] ? (f.on || 'yes') : (f.off || ''));
       continue;
     }
-    let v = el ? el.value.trim() : '';
+    let v = String(values[i] == null ? '' : values[i]).trim();
     if (f.kind !== 'select' && !v) {
-      if (!f.optional) {
-        showToast('Enter your input before copying');
-        if (el) el.focus();
-        return;
-      }
+      if (!f.optional) return { missing: i };
       v = f.fallback || '';
     }
     // split/join replaces EVERY occurrence of the token (a prompt may reference a dial twice)
     text = text.split(f.find).join(v);
   }
   text = text.replace(/^> \*\*Your input\*\*.*?\n> Example:.*?\n\n/s, '');
-  text += getWritingStyleDirective();
+  return { text: text + getWritingStyleDirective() };
+}
+function confirmPlibInput() {
+  if (!_plibPending) return;
+  const p = effectivePromptLib()[_plibPending.catIdx].prompts[_plibPending.idx];
+  const box = $('plibInputFields');
+  const values = plibInputList(p).map((f, i) => {
+    const el = box.querySelector('[data-plib-idx="' + i + '"]');
+    return f.kind === 'checkbox' ? !!(el && el.checked) : (el ? el.value : '');
+  });
+  const filled = fillLibPrompt(p, values);
+  if (filled.missing !== undefined) {
+    showToast('Enter your input before copying');
+    const el = box.querySelector('[data-plib-idx="' + filled.missing + '"]');
+    if (el) el.focus();
+    return;
+  }
+  const text = filled.text;
   navigator.clipboard.writeText(text).then(() => showToast('Prompt copied with your input', 2500))
     .catch(() => showToast('Could not copy'));
   closePlibInput();
@@ -9627,6 +9642,16 @@ function generateRefinePrompt() {
     showToast('Paste the full Jira URL (e.g. https://team.atlassian.net/browse/' + key + ') so agents can fetch ticket details', 6000);
     return;
   }
+  const prompt = buildRefinePromptText();
+  navigator.clipboard.writeText(prompt).then(() => {
+    showToast('Refine prompt copied - paste into Claude Code' + (repoConnect.status === 'granted' ? '; the refined spec will offer itself back here when Claude finishes' : ' (tip: Connect Folder in Run Reports and the result applies back with one click)'), 5000);
+  }).catch(() => {
+    showToast('Could not copy - check clipboard permissions');
+  });
+}
+// The prompt text alone, for callers that deliver it themselves (the agent API); the button wrapper validates and copies.
+function buildRefinePromptText() {
+  const story = $('storyInput').value.trim();
   ensureWorkflowName();
   const name = getName();
   const slug = slugify(name);
@@ -9708,12 +9733,7 @@ function generateRefinePrompt() {
   lines.push('  2. Paste it into the **Requirements** field of the Workflow Designer, replacing the original text.');
   lines.push('  3. If you want a codebase-aware implementation plan, click **Generate Plan Prompt** next.');
 
-  const prompt = lines.join('\n');
-  navigator.clipboard.writeText(prompt).then(() => {
-    showToast('Refine prompt copied - paste into Claude Code' + (repoConnect.status === 'granted' ? '; the refined spec will offer itself back here when Claude finishes' : ' (tip: Connect Folder in Run Reports and the result applies back with one click)'), 5000);
-  }).catch(() => {
-    showToast('Could not copy - check clipboard permissions');
-  });
+  return lines.join('\n');
 }
 
 function generatePlanPrompt() {
@@ -9730,6 +9750,16 @@ function generatePlanPrompt() {
     showToast('Paste the full Jira URL (e.g. https://team.atlassian.net/browse/' + key + ') so agents can fetch ticket details', 6000);
     return;
   }
+  const prompt = buildPlanPromptText();
+  navigator.clipboard.writeText(prompt).then(() => {
+    showToast('Plan prompt copied - paste into Claude Code' + (repoConnect.status === 'granted' ? '; the plan will offer itself back here when Claude finishes' : ' (tip: Connect Folder in Run Reports and the result applies back with one click)'), 5000);
+  }).catch(() => {
+    showToast('Could not copy - check clipboard permissions');
+  });
+}
+// The prompt text alone, for callers that deliver it themselves (the agent API); the button wrapper validates and copies.
+function buildPlanPromptText() {
+  const story = $('storyInput').value.trim();
   ensureWorkflowName();
   const name = getName();
   const slug = slugify(name);
@@ -9804,12 +9834,7 @@ function generatePlanPrompt() {
   lines.push('  2. Paste it into the **Workflow Context** field of the Workflow Designer.');
   lines.push('  3. Then pick a preset or click **Auto Workflow** to build the workflow, and copy the exported prompt to run the implementation.');
 
-  const prompt = lines.join('\n');
-  navigator.clipboard.writeText(prompt).then(() => {
-    showToast('Plan prompt copied - paste into Claude Code' + (repoConnect.status === 'granted' ? '; the plan will offer itself back here when Claude finishes' : ' (tip: Connect Folder in Run Reports and the result applies back with one click)'), 5000);
-  }).catch(() => {
-    showToast('Could not copy - check clipboard permissions');
-  });
+  return lines.join('\n');
 }
 
 // Strip boilerplate / metadata sections (Logistics, CI / Release pipelines, repo, risks,
@@ -12386,7 +12411,7 @@ function explainWorkflow(format) {
   const brG = browserGeneralHint();
   rows.push(exRow('Browser automation (MCP)', !!brG, brG ? 'Browser automation toggle on' : 'Browser automation toggle off', brG));
   const tlH = runTelemetryHint();
-  rows.push(exRow('Run telemetry (OTLP logs)', !!tlH, tlH ? ('Run telemetry toggle on - ' + (telemetrySinkValue() === 'mcp' ? 'MCP sink' + (telemetryClean(state.telemetryTool) ? ' (tool ' + telemetryClean(state.telemetryTool) + ')' : ' (the tool the harness announces)') : (telemetryEndpointValue() ? 'explicit endpoint' : 'endpoint from OTEL_EXPORTER_OTLP_LOGS_ENDPOINT') + (telemetrySinkValue() === 'both' ? ' plus the MCP sink' + (telemetryClean(state.telemetryTool) ? ' (tool ' + telemetryClean(state.telemetryTool) + ')' : '') : '')) + ', service ' + telemetryServiceName()) : 'Run telemetry toggle off', tlH));
+  rows.push(exRow('Run telemetry (OTLP logs)', !!tlH, tlH ? ('Run telemetry toggle on - ' + (telemetrySinkValue() === 'mcp' ? 'MCP sink' + (telemetryClean(state.telemetryTool) ? ' (tool ' + telemetryClean(state.telemetryTool) + ')' : ' (the tool the harness announces)') : (telemetryEndpointValue() ? 'explicit endpoint' : 'endpoint from OTEL_EXPORTER_OTLP_LOGS_ENDPOINT' + (state.telemetryEndpointFromClaudeSettings ? ' or the Claude Code settings file' : '')) + (telemetrySinkValue() === 'both' ? ' plus the MCP sink' + (telemetryClean(state.telemetryTool) ? ' (tool ' + telemetryClean(state.telemetryTool) + ')' : '') : '')) + ', service ' + telemetryServiceName()) : 'Run telemetry toggle off', tlH));
   const csH = codeSearchHint();
   rows.push(exRow('Code search (workflow-level)', !!csH, csH ? 'Code search toggle on' : 'Code search toggle off', csH));
   rows.push(exRow('Conventions', true, 'always emitted - test-convention discovery; comment discipline rides each code-changing step brief', conventionsHint()));
@@ -16652,6 +16677,7 @@ async function monitorPoll(interactive) {
   const cyclePrefixes = [];     // every tree attempted this cycle: baseline accounting
   const statusBefore = runMonitor.watches.map(w => w.status + (w.capped ? '!' : '')).join(',');
   const perWatch = await Promise.all(runMonitor.watches.map(async w => {
+    if (w.fed) return [];   // fed by a host through awd.feedMonitor, not scanned
     try {
       let perm = await w.handle.queryPermission({ mode: 'read' });
       if (perm !== 'granted' && interactive) perm = await w.handle.requestPermission({ mode: 'read' });
@@ -16765,7 +16791,7 @@ function monitorWatchName(base) {
   return name;
 }
 async function monitorPersist() {
-  try { await awdIdbSet('monitorDirs', runMonitor.watches.map(w => w.handle)); }
+  try { await awdIdbSet('monitorDirs', runMonitor.watches.filter(w => !w.fed).map(w => w.handle)); }
   catch (e) { showToast('Watching for this session only (could not persist the folder handles)'); }
 }
 async function connectRunMonitor() {
@@ -17161,7 +17187,7 @@ function renderMonitorPanel() {
     H.push('<div style="margin-top:8px;color:var(--text3);font-size:11px">Pick-once path (all runs live inside it):<br><code style="overflow-wrap:anywhere">' + escHtml(monitorMemoryParentPath()) + '</code></div>');
     H.push('<div style="margin-top:8px;color:var(--text3);font-size:11px;line-height:1.5"><strong style="color:var(--text2)">Pick once</strong>: choose the <code>workflow-memory</code> folder itself - every run lives inside it, the monitor follows whichever run is active (newest activity wins), and a Run selector appears when several exist. <strong style="color:var(--text2)">Hidden-folder tip</strong>: memory lives under <code>~/.claude</code>, which pickers hide by default. Copy the path above, click Watch Folder, then press <code>Cmd+Shift+G</code> in the picker and paste it (or <code>Cmd+Shift+.</code> to show hidden folders). Chrome refuses the home folder itself - pick <code>workflow-memory</code> directly. The picker remembers your last spot.</div>');
   } else {
-    const _live = !!runMonitor.timer && runMonitor.watches.some(w => w.status === 'granted');
+    const _live = (!!runMonitor.timer || !!runMonitor.fedLive) && runMonitor.watches.some(w => w.status === 'granted');
     H.push('<div class="monitor-head"><h3>Watching (' + runMonitor.watches.length + ')</h3><span style="flex:1"></span>'
       + (_live ? (runMonitor._idle
           ? '<span class="monitor-live idle" title="No write to this run for ' + escHtml(monitorIdleAgo(Date.now() - runMonitor._idle.since)) + (runMonitor._showIdle ? ' - expanded on request; lifts when a run writes again' : ' - the board stays folded until a run writes again') + '"><span class="beacon"></span>IDLE</span>'
@@ -17452,7 +17478,8 @@ const _AWD_FIELDS = { name: 'workflowName', story: 'storyInput', plan: 'planInpu
 const _AWD_STATE_KEYS = ['memoryEnabled', 'durableRecord', 'openSpecArtifacts', 'artifactPath', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'defaultModel', 'effort', 'verifyPaths', 'verifyNotes',
   'repositories', 'rulesPaths', 'productDocPaths', 'verifyFailRun', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub', 'mcpCustom', 'defaultDelivery', 'defaultEvalHome', 'activePreset', 'exportFormat', 'recordDirectorDecisions',
   'pins', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryTags', 'telemetrySink', 'telemetryTool',   // adopted by a team settings import; applyTeamSetting renders them
-  'telemetryUser'];   // 1.2: setOptions sets it (a team import never does: the user is per person)
+  'telemetryUser',   // 1.2: setOptions sets it (a team import never does: the user is per person)
+  'telemetryEndpointFromClaudeSettings'];   // 1.3
 function _awdCaptureSidebar() {
   const values = {};
   _AWD_STATE_KEYS.forEach(k => { values[k] = _awdCopy(state[k]); });
@@ -17493,7 +17520,7 @@ function _awdApplySidebar(values) {
   if (has('repositories')) { state.repositories = _awdCopy(values.repositories); renderRepoRows(); }
   if (has('rulesPaths')) { state.rulesPaths = normalizePathList(values.rulesPaths); renderRulesRows(); }   // trimmed and deduplicated, as every app path setter stores them
   if (has('productDocPaths')) { state.productDocPaths = normalizePathList(values.productDocPaths); renderProductDocRows(); }
-  if (has('verifyFailRun')) { state.verifyFailRun = values.verifyFailRun; check('verifyFailRunToggle', values.verifyFailRun); syncVerifyFailRunUI(); }
+  if (has('verifyFailRun')) { state.verifyFailRun = values.verifyFailRun; check('verifyFailRunToggle', values.verifyFailRun); syncVerifyFailRunUI(); if (typeof refreshVerifyStatusLine === 'function') refreshVerifyStatusLine(); }   // the status line names the posture, as setVerifyFailRun refreshes it
   ['mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub'].forEach(k => { if (has(k)) { state[k] = values[k]; check(k + 'Toggle', values[k]); } });
   if (has('mcpCustom')) { state.mcpCustom = values.mcpCustom; const notes = $('mcpCustomNotes'); if (notes) notes.value = values.mcpCustom || ''; }
   if (has('defaultDelivery') || has('defaultEvalHome')) {
@@ -17504,6 +17531,7 @@ function _awdApplySidebar(values) {
   if (has('activePreset')) state.activePreset = values.activePreset;
   ['pins', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryTags', 'telemetrySink', 'telemetryTool'].forEach(k => { if (has(k)) applyTeamSetting(k, values[k]); });
   if (has('telemetryUser')) { state.telemetryUser = telemetryClean(values.telemetryUser); const f = $('telemetryUser'); if (f) f.value = state.telemetryUser; }   // cleaned as typing cleans it
+  if (has('telemetryEndpointFromClaudeSettings')) state.telemetryEndpointFromClaudeSettings = values.telemetryEndpointFromClaudeSettings;   // host-only: no control to sync
   ['appSourcePath', 'appSourceBranch', 'uiContextNotes'].forEach(k => { if (has(k)) { const f = $(_AWD_FIELDS[k]); if (f) f.value = values[k]; } });
   if (has('appSourceAccess')) { const f = $('appSourceAccess'); if (f) { f.value = values.appSourceAccess; refreshEnhancedSelect(f); } }
   ['name', 'story', 'plan'].forEach(k => { if (has(k)) _awdType(_AWD_FIELDS[k], values[k]); });
@@ -17630,8 +17658,9 @@ function _awdGenerate(format) {
   state.exportFormat = format;
   try { return getActivePromptText(); } finally { state.exportFormat = shown; }
 }
-function _awdExplain(format) {
+function _awdExplain(format, nodeId) {
   _awdFormat('explain', format);
+  if (nodeId !== undefined) return _awdExplainRows(explainNode(_awdNodeById('explain', nodeId), format));   // 1.3: one step's rows
   return explainWorkflow(format).map(r => ({ part: _awdOrNull(r.part), status: _awdOrNull(r.status), reason: _awdOrNull(r.reason), snippet: _awdOrNull(r.snippet) }));
 }
 function _awdLoadPreset(id) {
@@ -17748,10 +17777,12 @@ function _awdPathList(method, key, v) {
 // 1.2 added the keys after telemetryTool (additive): with them setOptions reaches every sidebar setting
 // that is not a source (setSources) or a workflow default (team settings).
 const _AWD_SWITCHES = ['memoryEnabled', 'durableRecord', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'recordDirectorDecisions',
-  'openSpecArtifacts', 'verifyFailRun', 'telemetryEnabled', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub'];
+  'openSpecArtifacts', 'verifyFailRun', 'telemetryEnabled', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub',
+  'telemetryEndpointFromClaudeSettings'];   // 1.3
 const _AWD_TEXT_OPTIONS = ['verifyNotes', 'telemetryTool', 'artifactPath', 'telemetryEndpoint', 'telemetryService', 'telemetryUser', 'telemetryTags', 'mcpCustom'];
 const _AWD_OPTION_KEYS = ['exportFormat', 'memoryEnabled', 'durableRecord', 'consumeRecords', 'approvePlan', 'clarifyFirst', 'recordDirectorDecisions', 'defaultModel', 'effort', 'verifyPaths', 'verifyNotes', 'telemetrySink', 'telemetryTool',   // the two telemetry keys arrived with the MCP sink (additive)
-  'openSpecArtifacts', 'artifactPath', 'verifyFailRun', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryUser', 'telemetryTags', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub', 'mcpCustom'];
+  'openSpecArtifacts', 'artifactPath', 'verifyFailRun', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryUser', 'telemetryTags', 'mcpAtlassian', 'mcpCodeSearch', 'mcpDatadog', 'mcpBrowser', 'mcpGithub', 'mcpCustom',
+  'telemetryEndpointFromClaudeSettings'];   // 1.3
 // Checks every key and value of an options object and returns the values to apply (verifyPaths
 // trimmed). With allowNull a null value passes through: manage() reads it as "unlock this key".
 function _awdCheckOptions(method, options, allowNull) {
@@ -17794,7 +17825,7 @@ function _awdApplyValuesStep(values) {
     return _awdWithCoerced(_awdSummary(), _awdCoerced(values, _awdPick(_awdCaptureSidebar(), Object.keys(values))));
   });
 }
-const _AWD_NOT_IN_BATCH = ['batch', 'undo', 'redo', 'pushAgents', 'pushPrompts', 'importTeamSettings', 'manage'];   // pushAgents, pushPrompts, importTeamSettings write persisted storage a batch rollback cannot undo; manage is not an undo step
+const _AWD_NOT_IN_BATCH = ['batch', 'undo', 'redo', 'pushAgents', 'pushPrompts', 'importTeamSettings', 'manage', 'loadPlan', 'ingestRunReports', 'feedMonitor'];   // 1.3: loadPlan applies a managed spec, the other two write storage or the monitor   // pushAgents, pushPrompts, importTeamSettings write persisted storage a batch rollback cannot undo; manage is not an undo step
 function _awdBatchError(index, tool, text) { return 'awd: batch: entry ' + index + ' (' + tool + ') failed: ' + text; }
 function _awdBatch(ops) {
   if (!Array.isArray(ops)) _awdFail('batch', 'ops must be an array of { tool, input }, got ' + _awdShow(ops));
@@ -17883,11 +17914,13 @@ function _awdAutoWorkflow(text) {
 
 // setSources({ ... }): what the run reads from. Every key and value is checked before any applies.
 const _AWD_SOURCE_KEYS = ['repositories', 'rulesPaths', 'productDocPaths', 'appSourcePath', 'appSourceBranch', 'appSourceAccess', 'uiContextNotes'];
-function _awdSetSources(sources) {
-  const fail = text => _awdFail('setSources', text);
+function _awdSetSources(sources) { return _awdApplyValuesStep(_awdCheckSources('setSources', sources)); }
+// Every key and value is checked before any applies; returns the values to apply (paths trimmed).
+function _awdCheckSources(method, sources) {
+  const fail = text => _awdFail(method, text);
   if (!_awdIsObject(sources)) fail('expects an object of sources, got ' + _awdShow(sources));
   const values = {};
-  const pathList = (k, v) => _awdPathList('setSources', k, v);
+  const pathList = (k, v) => _awdPathList(method, k, v);
   Object.keys(sources).forEach(k => {
     const v = sources[k];
     if (_AWD_SOURCE_KEYS.indexOf(k) === -1) fail('unknown source ' + _awdShow(k) + ' (one of ' + _AWD_SOURCE_KEYS.join(', ') + ')');
@@ -17908,7 +17941,7 @@ function _awdSetSources(sources) {
       values[k] = v;
     } else { if (typeof v !== 'string') fail(k + ' must be a string, got ' + _awdShow(v)); values[k] = v; }
   });
-  return _awdApplyValuesStep(values);
+  return values;
 }
 
 // Libraries: reads carry the namespace, pushes land in an org pack and never touch a user entry.
@@ -18118,6 +18151,241 @@ setExportFormat = _awdGuarded(setExportFormat, 'format change');
 undo = _awdGuarded(undo, 'undo');
 redo = _awdGuarded(redo, 'redo');
 
+// ── 1.3 additions: plans, analysis, exports, imports, libraries, graph helpers, the run monitor ──
+// Everything a headless host (a bridge that boots this page) needs, so it never reaches past the
+// facade into app functions. Additive: the version stays "1".
+
+// A plan is the complete, reproducible input to prompt generation: every option, every source, the
+// name, requirements and workflow context, and the canvas. loadPlan(exportPlan()) gives back
+// identical output in every format. A managed page's spec and set-back log travel with it.
+const _AWD_PLAN_VERSION = 1;
+function _awdSourceValues() {
+  const out = {};
+  _AWD_SOURCE_KEYS.forEach(k => {
+    if (k === 'repositories') out[k] = _awdCopy((state.repositories || []).map(r => ({ path: r.path, branch: r.branch || '' })));
+    else if (k === 'rulesPaths' || k === 'productDocPaths') out[k] = _awdCopy(state[k] || []);
+    else { const f = $(_AWD_FIELDS[k]); out[k] = f ? f.value : ''; }
+  });
+  return out;
+}
+function _awdExportPlan() {
+  const plan = {
+    version: _AWD_PLAN_VERSION,
+    name: $('workflowName').value,
+    requirements: $('storyInput').value,
+    context: $('planInput') ? $('planInput').value : '',
+    options: _awdOptionValues(),
+    sources: _awdSourceValues(),
+    workflow: _awdCopy(serializeWorkflow({ portable: true }))
+  };
+  const held = _awdManagedView();
+  if (held) plan.managed = held;
+  return plan;
+}
+function _awdLoadPlan(plan) {
+  const fail = text => _awdFail('loadPlan', text);
+  if (!_awdIsObject(plan)) fail('expects a plan object as exportPlan returns it, got ' + _awdShow(plan));
+  if (plan.version !== _AWD_PLAN_VERSION) fail('version must be ' + _AWD_PLAN_VERSION + ', got ' + _awdShow(plan.version));
+  ['name', 'requirements', 'context'].forEach(k => { if (typeof plan[k] !== 'string') fail(k + ' must be a string, got ' + _awdShow(plan[k])); });
+  if (!_awdIsObject(plan.workflow) || !_awdIsObject(plan.workflow.canvas) || !Array.isArray(plan.workflow.canvas.nodes)) fail('workflow must be a workflow object as getWorkflow returns it');
+  const types = Object.keys(NODE_DEFAULTS);
+  plan.workflow.canvas.nodes.forEach(n => { if (!n || types.indexOf(n.type) === -1) fail('workflow has a node of unknown type ' + _awdShow(n && n.type) + ' (one of ' + types.join(', ') + ')'); });
+  const options = _awdCheckOptions('loadPlan', plan.options, false);
+  const sources = _awdCheckSources('loadPlan', plan.sources);
+  if (plan.managed !== undefined && plan.managed !== null && !_awdIsObject(plan.managed)) fail('managed must be an object as managed() returns it, or null');
+  const memoryAfter = options.memoryEnabled !== undefined ? options.memoryEnabled : state.memoryEnabled;
+  if (options.durableRecord === true && !memoryAfter) fail('durableRecord true needs memoryEnabled true (the record is a superset of memory)');
+  if (options.openSpecArtifacts === true && !(options.durableRecord !== undefined ? options.durableRecord : state.durableRecord)) fail('openSpecArtifacts true needs durableRecord true (the OpenSpec artifacts ride the record)');
+  _awdManage(null);   // the plan's own spec, if any, is applied after its values
+  const copy = _awdCopy(plan);
+  const summary = _awdStep(() => {
+    if (!deserializeWorkflow(copy.workflow, { context: 'none' })) fail('the workflow was rejected');
+    _awdApplySidebar(Object.assign({}, sources, options));
+    _awdType('workflowName', copy.name);
+    _awdType('storyInput', copy.requirements);
+    _awdType('planInput', copy.context);
+    return _awdSummary();
+  });
+  if (copy.managed) {
+    const m = copy.managed;
+    _awdManage({ host: m.host, options: m.options || {}, hide: m.hide || [], formats: m.formats === undefined ? null : m.formats });
+    _awdSetBacks = Array.isArray(m.setBacks) ? m.setBacks.filter(_awdIsObject).slice(-_AWD_SET_BACK_LIMIT) : [];
+  }
+  return summary;
+}
+
+// Analysis: the advisor, the per-step Explain, the run order.
+function _awdAdvise() {
+  return _awdCopy({ warnings: _awdWarnings(), suggestions: adviseWorkflow(), attention: advisorAttention(), formatRecommendation: _awdOrNull(getFormatRecommendation()) });
+}
+function _awdExplainRows(rows) { return rows.map(r => ({ part: _awdOrNull(r.part), status: _awdOrNull(r.status), reason: _awdOrNull(r.reason), snippet: _awdOrNull(r.snippet) })); }
+function _awdRunPlan(format) { _awdFormat('runPlan', format); return _awdCopy(orchestratorRunPlan(format)); }
+
+// Documents: the Export menu's texts, built without a download or a clipboard.
+function _awdExplainReport(format) { _awdFormat('explainReport', format); return genExplainReport(format); }
+function _awdExportWorkflow() { return _awdCopy(Object.assign({ format: 'agentic-workflow-designer', version: 1 }, serializeWorkflow({ portable: true }))); }
+
+// importWorkflow(text): the Import paste path for a workflow, without its toasts. A team settings
+// file and a run report are not workflows; their own methods take them.
+function _awdImportWorkflow(text) {
+  const fail = t => _awdFail('importWorkflow', t);
+  _awdText('importWorkflow', text);
+  if (!text.trim()) fail('the text is empty');
+  const types = Object.keys(NODE_DEFAULTS);
+  const knownTypes = wf => wf.canvas.nodes.every(n => n && types.indexOf(n.type) !== -1);
+  if (text.indexOf(TEAM_SETTINGS_FORMAT) !== -1) {
+    let raw = null; try { raw = JSON.parse(text); } catch (e) { raw = null; }
+    if (!raw) { try { raw = JSON.parse(extractFencedPayload(text)); } catch (e) { raw = null; } }
+    if (raw && raw.format === TEAM_SETTINGS_FORMAT) fail('this is a team settings file; use importTeamSettings');
+  }
+  const meta = openSpecExtractMeta(text);
+  if (meta) {
+    if (!knownTypes(meta)) fail('the embedded workflow has unknown node types (one of ' + types.join(', ') + ')');
+    return _awdStep(() => {
+      if (!deserializeWorkflow(meta, { context: 'none' })) fail('the embedded workflow was rejected');
+      return Object.assign(_awdSummary(), { kind: 'awd-meta', adopted: openSpecAdoptContextPaths(meta) || 0 });
+    });
+  }
+  if (extractRunFences(text).length) fail('this is a run report; use ingestRunReports');
+  if (/^\s*artifacts\s*:/m.test(text)) {
+    const wf = openSpecImportForeign(text);
+    if (!wf) fail('the OpenSpec schema has no artifacts to import');
+    return _awdStep(() => {
+      if (!deserializeWorkflow(wf, { context: 'none' })) fail('the OpenSpec schema could not be read as a workflow');
+      return Object.assign(_awdSummary(), { kind: 'openspec', adopted: 0 });
+    });
+  }
+  let data = null;
+  try { data = JSON.parse(extractFencedPayload(text)); } catch (e) { fail('not a designer workflow, an awd:meta schema, or an OpenSpec schema'); }
+  if (!_awdIsObject(data)) fail('not a designer workflow, an awd:meta schema, or an OpenSpec schema');
+  if (data.format !== undefined && data.format !== 'agentic-workflow-designer') fail('format must be "agentic-workflow-designer", got ' + _awdShow(data.format));
+  if (!_awdIsObject(data.canvas) || !Array.isArray(data.canvas.nodes)) fail('the workflow has no canvas nodes');
+  if (!knownTypes(data)) fail('the workflow has unknown node types (one of ' + types.join(', ') + ')');
+  return _awdStep(() => {
+    if (!deserializeWorkflow(data, { context: 'none' })) fail('the workflow was rejected');
+    return Object.assign(_awdSummary(), { kind: 'workflow', adopted: openSpecAdoptContextPaths(data) || 0 });
+  });
+}
+// Run reports are persisted storage: not an undo step, not in a batch.
+function _awdIngestRunReports(text) {
+  _awdText('ingestRunReports', text);
+  const fences = extractRunFences(text);
+  if (!fences.length) _awdFail('ingestRunReports', 'the text has no awd:run fence');
+  const result = ingestRunFences(fences, { quiet: true }) || {};
+  return _awdCopy(Object.assign({}, result, { reports: _awdOrNull(loadRunReports()[getName()]) }));
+}
+function _awdEstimateTokens(text) {
+  if (text !== undefined) _awdText('estimateTokens', text);
+  return estimateTokens(text !== undefined ? text : getActivePromptText());
+}
+function _awdScanSecrets(text) { _awdText('scanSecrets', text); return _awdCopy(scanForSecrets(text)); }
+
+// The Prompt Library: the categories as the dialog shows them, and one prompt with its inputs filled.
+function _awdCategoryName(c) { return String(c.category).replace(/<[^>]+>/g, '').trim(); }
+function _awdListPromptLibrary() {
+  return _awdCopy(effectivePromptLib().map(c => ({
+    category: _awdCategoryName(c),
+    requires: _awdOrNull(c.requires),
+    prompts: c.prompts.map(p => ({ title: p.title, desc: p.desc || '', inputs: plibInputList(p).map(f => ({ kind: f.kind || 'text', label: f.label || '', optional: !!f.optional, options: f.options ? f.options.map(o => o.value) : null })) }))
+  })));
+}
+function _awdRenderLibraryPrompt(category, title, values) {
+  const fail = t => _awdFail('renderLibraryPrompt', t);
+  const cat = effectivePromptLib().find(c => _awdCategoryName(c) === category);
+  if (!cat) fail('no category ' + _awdShow(category) + ' (one of ' + effectivePromptLib().map(_awdCategoryName).join(', ') + ')');
+  const p = cat.prompts.find(x => x.title === title);
+  if (!p) fail('no prompt ' + _awdShow(title) + ' in ' + category);
+  if (values !== undefined && !Array.isArray(values)) fail('values must be an array in the order listPromptLibrary gives the inputs, got ' + _awdShow(values));
+  const filled = fillLibPrompt(p, values || []);
+  if (filled.missing !== undefined) fail('input ' + _awdShow(plibInputList(p)[filled.missing].label || String(filled.missing)) + ' is required');
+  return filled.text;
+}
+function _awdAddAgentFromLibrary(id) {
+  const a = getCustomAgents().find(x => x.id === id);
+  if (!a) _awdFail('addAgentFromLibrary', 'no agent ' + _awdShow(id) + ' in the library (see listAgents)');
+  return _awdStep(() => {
+    const before = state.nodes.length;
+    addNode('agent', undefined, undefined, a.name, _awdCopy(normalizeAgentConfig(a.config)));
+    return _awdNode(state.nodes[before]);
+  });
+}
+
+// The Refine and Plan prompts the buttons copy, and the acceptance criteria the designer reads.
+// A workflow with no name gets one first, as the buttons give it (one undo step when that happens).
+function _awdRequirementsPrompt(method, build) {
+  const story = $('storyInput').value.trim();
+  if (!story) _awdFail(method, 'the Requirements box is empty; call setRequirements first');
+  if (isJiraKeyOnly(story)) _awdFail(method, 'the requirements are a bare ticket key; set the full ticket URL or the requirement text');
+  return _awdStep(build);
+}
+function _awdAcceptanceCriteria(text) {
+  if (text !== undefined) _awdText('acceptanceCriteria', text);
+  return _awdCopy(extractAcceptanceCriteria(text !== undefined ? text : $('storyInput').value));
+}
+
+// Graph helpers the canvas offers beyond addNode and connect.
+function _awdForkById(method, id) {
+  const n = _awdNodeById(method, id);
+  if (n.type !== 'parallel') _awdFail(method, _awdShow(id) + ' is a ' + n.type + ' node, not a parallel fork');
+  return n;
+}
+function _awdAddBranch(forkId) {
+  _awdForkById('addBranch', forkId);
+  return _awdStep(() => {
+    const before = state.nodes.length;
+    const was = state.selectedId;
+    state.selectedId = forkId;
+    try { addBranchToFork(); } finally { state.selectedId = was; }
+    render(); updatePrompt();
+    return Object.assign(_awdSummary(), { added: state.nodes.slice(before).map(n => n.id) });
+  });
+}
+function _awdSetResearchMode(forkId, mode, options, evaluationBias) {
+  const fail = t => _awdFail('setResearchMode', t);
+  const fork = _awdForkById('setResearchMode', forkId);
+  if (!RESEARCH_MODES.some(m => m.value === mode)) fail('unknown mode ' + _awdShow(mode) + ' (one of ' + RESEARCH_MODES.map(m => m.value).join(', ') + ')');
+  if (options !== undefined && typeof options !== 'string') fail('options must be a string, got ' + _awdShow(options));
+  if (evaluationBias !== undefined && typeof evaluationBias !== 'string') fail('evaluationBias must be a string, got ' + _awdShow(evaluationBias));
+  return _awdStep(() => {
+    if (options !== undefined) fork.config.options = options;
+    if (evaluationBias !== undefined) fork.config.evaluationBias = evaluationBias;
+    applyResearchMode(fork, mode);
+    render(); updatePrompt();
+    return _awdNode(fork);
+  });
+}
+function _awdSetRouteBack(decisionId, targetId) {
+  const fail = t => _awdFail('setRouteBack', t);
+  const decision = _awdNodeById('setRouteBack', decisionId);
+  if (decision.type !== 'decision' || !decision.config || decision.config.reviewLoopDecisionFor === undefined) fail(_awdShow(decisionId) + ' is not the gate of a review loop');
+  _awdNodeById('setRouteBack', targetId);
+  return _awdStep(() => { setReviewLoopBackTarget(decisionId, targetId); render(); updatePrompt(); return _awdNode(decision); });
+}
+function _awdAutoLayout() { return _awdStep(() => { autoLayout(); render(); return _awdSummary(); }); }
+
+// feedMonitor: a host that reads a run's memory folder pushes its files, and the Live Run Monitor
+// shows them as a watched run (no folder picker). Not an undo step: the monitor is not the workflow.
+function _awdFeedMonitor(feed) {
+  const fail = t => _awdFail('feedMonitor', t);
+  if (!_awdIsObject(feed)) fail('expects { run, files }, got ' + _awdShow(feed));
+  if (typeof feed.run !== 'string' || !feed.run.trim()) fail('run must be a non-empty run name, got ' + _awdShow(feed.run));
+  if (!_awdIsObject(feed.files)) fail('files must be an object of { name: { text, mtime } }, got ' + _awdShow(feed.files));
+  Object.keys(feed.files).forEach(name => { const f = feed.files[name]; if (!_awdIsObject(f) || typeof f.text !== 'string') fail('file ' + _awdShow(name) + ' must be { text, mtime }'); });
+  const prefix = 'workflow-memory/' + feed.run + '/';
+  if (!runMonitor.watches.some(w => w.fed)) runMonitor.watches.unshift({ name: 'workflow-memory', status: 'granted', fed: true });
+  Object.keys(runMonitor.texts).forEach(p => { if (p.indexOf(prefix) === 0) delete runMonitor.texts[p]; });
+  Object.keys(feed.files).forEach(name => {
+    const f = feed.files[name];
+    runMonitor.texts[prefix + name] = f.text;
+    runMonitor.snapshot[prefix + name] = { mtime: Number(f.mtime) || Date.now(), size: f.text.length };
+  });
+  runMonitor.fedLive = true;
+  monitorRecompute();
+  if (!runMonitor.open) toggleRunMonitor(); else renderMonitorPanel();
+  render();
+  return { tasks: runMonitor.tasks.length, agents: Object.keys(runMonitor.agents).length };
+}
+
 // The method registry: one entry per method. describe() and WebMCP publish name, description, and
 // inputSchema; args maps the one tool input object to the method's arguments.
 let _awdMethodsMemo = null;   // built from constants only, so once per page
@@ -18145,6 +18413,7 @@ function _awdBuildMethods() {
     verifyFailRun: { type: 'boolean' }, telemetryEnabled: { type: 'boolean' },
     telemetryEndpoint: { type: 'string', description: 'The OTLP logs URL; empty means the environment variable.' }, telemetryService: { type: 'string' }, telemetryUser: { type: 'string', description: 'Empty means the orchestrator resolves the user at run start.' },
     telemetryTags: { type: 'string', description: 'key:value pairs separated by commas.' },
+    telemetryEndpointFromClaudeSettings: { type: 'boolean', description: 'With a blank endpoint, the prompt also reads OTEL_EXPORTER_OTLP_LOGS_ENDPOINT from the Claude Code settings file when the environment lacks it.' },
     mcpAtlassian: { type: 'boolean' }, mcpCodeSearch: { type: 'boolean' }, mcpDatadog: { type: 'boolean' }, mcpBrowser: { type: 'boolean' }, mcpGithub: { type: 'boolean' }, mcpCustom: { type: 'string' }
   };
   return [
@@ -18153,7 +18422,7 @@ function _awdBuildMethods() {
     { name: 'listNodes', description: 'List every node as { id, type, label, x, y, config }.', inputSchema: none(), args: () => [] },
     { name: 'listConnections', description: 'List every edge as { id, from, to, label, fromPort }.', inputSchema: none(), args: () => [] },
     { name: 'generate', description: 'Return the generated text for a format exactly as Copy ships it ("" with no nodes). Changes nothing, not even the format the UI shows.', inputSchema: one('format', format), args: i => [i.format] },
-    { name: 'explain', description: 'Return the Explain rows for a format as [{ part, status, reason, snippet }].', inputSchema: one('format', format), args: i => [i.format] },
+    { name: 'explain', description: 'Return the Explain rows for a format as [{ part, status, reason, snippet }]; with nodeId, the rows for that one step.', inputSchema: { type: 'object', properties: { format: format, nodeId: nodeId('one step (optional)') }, required: ['format'] }, args: i => [i.format, i.nodeId] },
     { name: 'validate', description: 'Return the Workflow Review warnings as [{ type, msg }] ([] when the Review is clean).', inputSchema: none(), args: () => [] },
     { name: 'describe', description: 'Return this catalog: one { name, description, inputSchema } entry per method.', inputSchema: none(), args: () => [] },
     { name: 'newWorkflow', description: 'Clear the canvas and the unpinned sidebar sections without a confirm dialog. Returns the workflow summary.', inputSchema: none(), args: () => [] },
@@ -18197,8 +18466,32 @@ function _awdBuildMethods() {
       args: i => [i.release === true && Object.keys(i).length === 1 ? null : i] },
     { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, or null when no host manages the page.', inputSchema: none(), args: () => [] },
     { name: 'importTeamSettings', description: 'Import a team settings object (format awd-team-settings) with the app rules: adopts only settings still at their defaults, adds workflows, agents and prompts that are not here yet, changes nothing a user already set. Returns { adopted, workflows, agents, prompts, summary }; the adopted settings are one undo step, the added library entries persist (and a storage failure part-way leaves the entries written before it; the adopted settings roll back). Not allowed inside a batch.', inputSchema: one('settings', { type: 'object', description: 'A team settings object as getTeamSettings returns it.' }), args: i => [i.settings] },
-    { name: 'batch', description: 'Run [{ tool, input }] entries in order as one undo step and return their results; when an entry throws, nothing from the batch stays applied. Not allowed inside: batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, manage.',
-      inputSchema: one('ops', { type: 'array', items: { type: 'object', properties: { tool: { type: 'string', description: 'A method name other than batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, or manage.' }, input: { type: 'object' } }, required: ['tool'] } }), args: i => [i.ops] }
+    { name: 'exportPlan', description: 'Return the plan: every option, every source, the name, requirements and workflow context, the workflow, and a managed spec when a host holds settings. loadPlan of it gives identical output in every format.', inputSchema: none(), args: () => [] },
+    { name: 'loadPlan', description: 'Restore a plan exportPlan returned: the workflow, the name, requirements and context, every source and option, then its managed spec and set-back log. Releases any current hold first. Returns the workflow summary. Not allowed inside a batch.', inputSchema: one('plan', { type: 'object', description: 'A plan as exportPlan returns it.' }), args: i => [i.plan] },
+    { name: 'advise', description: 'Return the advisor: { warnings, suggestions, attention, formatRecommendation }.', inputSchema: none(), args: () => [] },
+    { name: 'runPlan', description: 'Return the orchestrator run order for a format as the Explain view shows it.', inputSchema: one('format', format), args: i => [i.format] },
+    { name: 'explainReport', description: 'Return the Explain report document (Markdown) for a format, as Export writes it.', inputSchema: one('format', format), args: i => [i.format] },
+    { name: 'handoffBundle', description: 'Return the handoff bundle (Markdown) as Export writes it.', inputSchema: none(), args: () => [] },
+    { name: 'openSpecSchema', description: 'Return the OpenSpec schema export as an object of file names to text.', inputSchema: none(), args: () => [] },
+    { name: 'exportWorkflow', description: 'Return the workflow file Export writes (format agentic-workflow-designer, version 1, the portable workflow).', inputSchema: none(), args: () => [] },
+    { name: 'importWorkflow', description: 'Import a workflow from text, as Import (paste) reads it: designer JSON (raw or fenced), a document with an awd:meta schema, or a foreign OpenSpec schema. Returns the workflow summary plus kind and adopted (context items taken where yours were empty).', inputSchema: text('The workflow text.'), args: i => [i.text] },
+    { name: 'tuningPrompt', description: 'Return the Tuning Prompt built from the imported run reports.', inputSchema: none(), args: () => [] },
+    { name: 'ingestRunReports', description: 'Ingest the awd:run fences in the text into the run reports, as Import does. Returns the ingest result and this workflow\'s reports. Not an undo step and not allowed inside a batch: run reports are persisted storage.', inputSchema: text('Text holding one or more awd:run fences.'), args: i => [i.text] },
+    { name: 'estimateTokens', description: 'Return the token estimate the prompt panel shows, for the given text or else the current prompt.', inputSchema: { type: 'object', properties: { text: { type: 'string' } } }, args: i => [i.text] },
+    { name: 'scanSecrets', description: 'Return the secret-scan findings Copy warns about, for the given text.', inputSchema: text('The text to scan.'), args: i => [i.text] },
+    { name: 'listPromptLibrary', description: 'List the Prompt Library as [{ category, requires, prompts: [{ title, desc, inputs: [{ kind, label, optional, options }] }] }].', inputSchema: none(), args: () => [] },
+    { name: 'renderLibraryPrompt', description: 'Return one Prompt Library prompt with its inputs filled; values follow the inputs order (a checkbox takes true or false).', inputSchema: { type: 'object', properties: { category: { type: 'string' }, title: { type: 'string' }, values: { type: 'array' } }, required: ['category', 'title'] }, args: i => [i.category, i.title, i.values] },
+    { name: 'addAgentFromLibrary', description: 'Add an Agent Library agent (see listAgents) to the canvas. Returns the node summary.', inputSchema: one('id', { type: 'string', description: 'An agent id as listAgents returns it.' }), args: i => [i.id] },
+    { name: 'refinePrompt', description: 'Return the Refine prompt (a requirements interview) the Refine button copies. A workflow with no name gets one first.', inputSchema: none(), args: () => [] },
+    { name: 'planPrompt', description: 'Return the Plan prompt (a codebase-aware implementation plan) the Plan button copies. A workflow with no name gets one first.', inputSchema: none(), args: () => [] },
+    { name: 'acceptanceCriteria', description: 'Return the acceptance criteria the designer reads from the given text, else from the Requirements box.', inputSchema: { type: 'object', properties: { text: { type: 'string' } } }, args: i => [i.text] },
+    { name: 'addBranch', description: 'Add a branch to a parallel fork. Returns the workflow summary plus added (the new node ids).', inputSchema: one('forkId', nodeId('a parallel fork')), args: i => [i.forkId] },
+    { name: 'setResearchMode', description: 'Set a parallel fork\'s research mode, with optional options and evaluationBias text. Returns the fork node summary.', inputSchema: { type: 'object', properties: { forkId: nodeId('a parallel fork'), mode: { type: 'string', enum: RESEARCH_MODES.map(m => m.value) }, options: { type: 'string' }, evaluationBias: { type: 'string' } }, required: ['forkId', 'mode'] }, args: i => [i.forkId, i.mode, i.options, i.evaluationBias] },
+    { name: 'setRouteBack', description: 'Set the step a review-loop gate sends work back to on a revise. Returns the gate node summary.', inputSchema: { type: 'object', properties: { decisionId: nodeId('the review-loop gate'), targetId: nodeId('the step to route back to') }, required: ['decisionId', 'targetId'] }, args: i => [i.decisionId, i.targetId] },
+    { name: 'autoLayout', description: 'Lay the canvas out as Auto Layout does. Returns the workflow summary.', inputSchema: none(), args: () => [] },
+    { name: 'feedMonitor', description: 'Show a run in the Live Run Monitor from files a host read from its memory folder: { run, files: { name: { text, mtime } } }. Returns { tasks, agents }. Not an undo step and not allowed inside a batch.', inputSchema: { type: 'object', properties: { run: { type: 'string' }, files: { type: 'object' } }, required: ['run', 'files'] }, args: i => [i] },
+    { name: 'batch', description: 'Run [{ tool, input }] entries in order as one undo step and return their results; when an entry throws, nothing from the batch stays applied. Not allowed inside: batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, manage, loadPlan, ingestRunReports, feedMonitor.',
+      inputSchema: one('ops', { type: 'array', items: { type: 'object', properties: { tool: { type: 'string', description: 'A method name other than batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, manage, loadPlan, ingestRunReports, or feedMonitor.' }, input: { type: 'object' } }, required: ['tool'] } }), args: i => [i.ops] }
   ];
 }
 // One dispatcher for batch entries and WebMCP tools: the tool input object becomes the method arguments.
@@ -18253,7 +18546,32 @@ window.awd = {
   // 1.2 additions (additive; see describe())
   getOptions: _awdMethod('getOptions', _awdOptionValues),
   manage: _awdMethod('manage', _awdManage),
-  managed: _awdMethod('managed', _awdManagedView)
+  managed: _awdMethod('managed', _awdManagedView),
+  // 1.3 additions (additive; see describe())
+  exportPlan: _awdMethod('exportPlan', _awdExportPlan),
+  loadPlan: _awdMethod('loadPlan', _awdLoadPlan),
+  advise: _awdMethod('advise', _awdAdvise),
+  runPlan: _awdMethod('runPlan', _awdRunPlan),
+  explainReport: _awdMethod('explainReport', _awdExplainReport),
+  handoffBundle: _awdMethod('handoffBundle', () => genHandoffBundle()),
+  openSpecSchema: _awdMethod('openSpecSchema', () => _awdCopy(buildOpenSpecSchema())),
+  exportWorkflow: _awdMethod('exportWorkflow', _awdExportWorkflow),
+  importWorkflow: _awdMethod('importWorkflow', _awdImportWorkflow),
+  tuningPrompt: _awdMethod('tuningPrompt', () => genTuningPrompt()),
+  ingestRunReports: _awdMethod('ingestRunReports', _awdIngestRunReports),
+  estimateTokens: _awdMethod('estimateTokens', _awdEstimateTokens),
+  scanSecrets: _awdMethod('scanSecrets', _awdScanSecrets),
+  listPromptLibrary: _awdMethod('listPromptLibrary', _awdListPromptLibrary),
+  renderLibraryPrompt: _awdMethod('renderLibraryPrompt', _awdRenderLibraryPrompt),
+  addAgentFromLibrary: _awdMethod('addAgentFromLibrary', _awdAddAgentFromLibrary),
+  refinePrompt: _awdMethod('refinePrompt', () => _awdRequirementsPrompt('refinePrompt', buildRefinePromptText)),
+  planPrompt: _awdMethod('planPrompt', () => _awdRequirementsPrompt('planPrompt', buildPlanPromptText)),
+  acceptanceCriteria: _awdMethod('acceptanceCriteria', _awdAcceptanceCriteria),
+  addBranch: _awdMethod('addBranch', _awdAddBranch),
+  setResearchMode: _awdMethod('setResearchMode', _awdSetResearchMode),
+  setRouteBack: _awdMethod('setRouteBack', _awdSetRouteBack),
+  autoLayout: _awdMethod('autoLayout', _awdAutoLayout),
+  feedMonitor: _awdMethod('feedMonitor', _awdFeedMonitor)
 };
 
 // WebMCP: every catalog entry becomes a tool when the page's model context offers registerTool
