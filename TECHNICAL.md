@@ -737,7 +737,7 @@ JavaScript:
 - **Export generators**: all 5 formats (Workflow, Sub-Agents, Agent Teams, Agent SDK, Claude.ai) with memory on/off
 - **Workflow generation**: keyword scoring, structural properties, AC extraction, agent count feedback
 - **Preset loading**: agent count verification for all presets, memory auto-enable behavior
-- **Format recommendations**: agent count and parallel fork heuristics
+- **Format recommendations**: `getFormatRecommendation()` returns `{ format, why, also, detail }`. `format` is Workflow for 1-2 agents with no parallel block, Agent Teams for a parallel block with `TEAMS_REC_MIN_AGENTS` (12) or more agents, Sub-Agents otherwise. `also` is a judgment hint for Agent Teams when a smaller canvas has a parallel block, else null. `updateFormatRec()` draws one line that cannot wrap (`.format-rec-text`) and puts `detail` in the strip tooltip. UI only: no generated prompt reads it; Agent SDK and Claude.ai are never returned
 - **Workflow auto-naming**: name generation format, variety, empty-field population, user name preservation
 - **Writer Agent Type**: config panel interactions, writing style switching, prompt/tool updates, export output
 - **Model Version Handling**: full model IDs and Claude Code aliases in all export formats

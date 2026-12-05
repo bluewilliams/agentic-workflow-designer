@@ -55,7 +55,7 @@ The bottom panel generates a ready-to-copy prompt tailored to your execution env
 | **Agent SDK** | Anthropic Agent SDK | Python skeleton with agent configs and async orchestration |
 | **Claude.ai** | Claude.ai / API (no CLI tools) | Step-by-step role-based prompt for single-agent execution |
 
-Not sure which to pick? The app tells you. A recommendation banner above the tabs analyzes your workflow shape and suggests the best fit. Simple 1-2 agent workflows get pointed to Claude.ai, parallel pipelines to Sub-Agents, and larger teams to Agent Teams. Click the suggestion to switch.
+Not sure which to pick? The app tells you. A recommendation banner above the tabs analyzes your workflow shape and suggests the best fit. The advice is Sub-Agents for almost every workflow: each step gets its own focused context, and parallel steps still run at the same time. Two shapes get different advice. A very small linear workflow (one or two agents) gets Workflow, because one session can run it with the full context. A large workflow (12 or more agents) with a parallel block gets Agent Teams, worded as a judgment: a team helps if the parallel steps must talk to each other. Any smaller workflow with a parallel block keeps Sub-Agents and adds a hint to try Agent Teams only if the parallel steps must talk to each other (researchers who challenge each other's findings); a team does not help when steps must stay independent. Agent SDK and Claude.ai are never suggested: you pick those for reasons the canvas cannot see. The advice is always one short line; hover it for the full reason. Click the suggestion to switch.
 
 ## OpenSpec Export
 

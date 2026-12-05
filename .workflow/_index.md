@@ -5,8 +5,8 @@ Scan-then-open: read this index first, match an entry against the files or capab
 ## default-format-sub-agents
 
 - record: .workflow/default-format-sub-agents.md
-- intent: a first visit opens on the Sub-Agents prompt format (was Workflow); a saved tab choice still wins; tooltips and help agree with the default; no generated prompt changed
-- files: index.html (initial state exportFormat, format tabs markup and tooltips, help text), tests.html, TECHNICAL.md
+- intent: a first visit opens on the Sub-Agents prompt format (was Workflow); a saved tab choice still wins; tooltips and help agree with the default; the format advice banner points to Sub-Agents except for a 1-2 agent linear canvas (Workflow) and a parallel block with 12 or more agents (Agent Teams), and adds a judgment hint for Agent Teams on any smaller parallel block; no generated prompt changed
+- files: index.html (initial state exportFormat, format tabs markup and tooltips, help text, getFormatRecommendation, updateFormatRec), tests.html, README.md, TECHNICAL.md
 - status: current | date: 2026-12-02
 
 ## changeset-risk-map

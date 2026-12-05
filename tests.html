@@ -5740,39 +5740,229 @@ describe('Preset Loading', () => {
 // ─── Suite 8: Format Recommendations ─────────────────────
 describe('Format Recommendations', () => {
   beforeEach(() => { resetState(); });
+  afterEach(() => { win.setExportFormat('subagent'); });
+  const agents = n => { for (let k = 0; k < n; k++) win.addNode('agent', 100 + 40 * k, 200, 'A' + k); };
+  const fork = () => win.addNode('parallel', 100, 200, 'Fork');
+  const strip = () => win.document.getElementById('formatRec');
+  const banner = () => strip().querySelector('.format-rec-text').innerHTML;
+  const SHAPES = [[1, false], [2, false], [3, false], [5, false], [6, false], [20, false], [2, true], [4, true], [11, true], [12, true], [20, true]];
 
-  it('should return null with no agents', () => {
-    const rec = win.getFormatRecommendation();
-    expect(rec).toBeNull();
+  it('a canvas with no agents gets no advice and an empty strip', () => {
+    expect(win.getFormatRecommendation()).toBeNull();
+    win.updateFormatRec();
+    expect(strip().innerHTML).toBe('');
+    expect(strip().hasAttribute('title')).toBe(false);
   });
-  it('should recommend claude format for 1-2 agents without parallel', () => {
-    win.addNode('agent', 100, 200, 'A');
-    win.addNode('agent', 300, 200, 'B');
-    const rec = win.getFormatRecommendation();
-    expect(rec.format).toBe('claude');
+  it('one or two agents with no parallel block get Workflow as the advice: one session can run it', () => {
+    [1, 2].forEach(n => { resetState(); agents(n);
+      const rec = win.getFormatRecommendation();
+      expect(n + ':' + rec.format).toBe(n + ':prompt');
+      expect(rec.why).toContain('one session can run it with full context');
+      expect(rec.also).toBeNull(); });
   });
-  it('should recommend subagent format for 3 agents without parallel', () => {
-    win.addNode('agent', 100, 200, 'A');
-    win.addNode('agent', 300, 200, 'B');
-    win.addNode('agent', 500, 200, 'C');
-    const rec = win.getFormatRecommendation();
-    expect(rec.format).toBe('subagent');
+  it('three or more agents with no parallel block get Sub-Agents with no hint, at any size', () => {
+    [3, 5, 12, 20].forEach(n => { resetState(); agents(n);
+      const rec = win.getFormatRecommendation();
+      expect(n + ':' + rec.format).toBe(n + ':subagent');
+      expect(n + ':' + (rec.also === null)).toBe(n + ':true');
+      expect(rec.detail).toBe(''); });
   });
-  it('should recommend teams format for parallel with 4 agents', () => {
-    win.addNode('parallel', 100, 200, 'Fork');
-    win.addNode('agent', 300, 100, 'A');
-    win.addNode('agent', 300, 200, 'B');
-    win.addNode('agent', 300, 300, 'C');
-    win.addNode('agent', 300, 400, 'D');
-    const rec = win.getFormatRecommendation();
-    expect(rec.format).toBe('teams');
+  it('a parallel block with fewer than twelve agents gets Sub-Agents, with Agent Teams as a judgment hint: only if the steps must talk', () => {
+    [2, 4, 11].forEach(n => { resetState(); fork(); agents(n);
+      const rec = win.getFormatRecommendation();
+      expect(n + ':' + rec.format).toBe(n + ':subagent');
+      expect(n + ':' + rec.also.format).toBe(n + ':teams');
+      expect(rec.also.why).toContain('If the parallel steps must talk to each other');
+      expect(rec.detail).toContain('researchers who challenge each other\'s findings');
+      expect(rec.detail).toContain('not when they must stay independent'); });
   });
-  it('should recommend subagent format for parallel with 2 agents', () => {
-    win.addNode('parallel', 100, 200, 'Fork');
-    win.addNode('agent', 300, 100, 'A');
-    win.addNode('agent', 300, 200, 'B');
-    const rec = win.getFormatRecommendation();
-    expect(rec.format).toBe('subagent');
+  it('a parallel block with twelve or more agents gets Agent Teams as the advice, still worded as a judgment', () => {
+    [12, 20].forEach(n => { resetState(); fork(); agents(n);
+      const rec = win.getFormatRecommendation();
+      expect(n + ':' + rec.format).toBe(n + ':teams');
+      expect(rec.why).toContain('a team helps if they must talk to each other');
+      expect(rec.detail).toContain('not when they must stay independent'); });
+  });
+  it('Agent SDK and Claude.ai are never the advice or the hint', () => {
+    const seen = {};
+    SHAPES.forEach(c => { resetState(); if (c[1]) fork(); agents(c[0]); const r = win.getFormatRecommendation(); seen[r.format] = true; if (r.also) seen[r.also.format] = true; });
+    expect(Object.keys(seen).sort().join(',')).toBe('prompt,subagent,teams');
+  });
+  it('on Sub-Agents with a parallel block, the strip confirms Sub-Agents and offers Agent Teams as a judgment', () => {
+    fork(); agents(4);
+    win.setExportFormat('subagent');
+    const b = banner();
+    expect(b.indexOf('✅')).toBe(0);
+    expect(b).toContain('Sub-Agents fits. If the parallel steps must talk to each other, try');
+    expect(b).toContain('setExportFormat(\'teams\')');
+    expect(strip().title).toContain('Sub-Agents fits most workflows');
+  });
+  it('on Agent Teams with a small parallel block, the strip points back to Sub-Agents unless the steps must talk', () => {
+    fork(); agents(4);
+    win.setExportFormat('teams');
+    const b = banner();
+    expect(b.indexOf('\u{1F4A1}')).toBe(0);
+    expect(b).toContain('Keep Agent Teams only if the parallel steps must talk to each other. Otherwise try');
+    expect(b).toContain('setExportFormat(\'subagent\')');
+  });
+  it('with twelve or more agents and a parallel block, the strip suggests Agent Teams on Sub-Agents and confirms it on Agent Teams', () => {
+    fork(); agents(14);
+    win.setExportFormat('subagent');
+    let b = banner();
+    expect(b.indexOf('\u{1F4A1}')).toBe(0);
+    expect(b).toContain('Large workflow with parallel steps - a team helps if they must talk to each other. Try');
+    expect(b).toContain('setExportFormat(\'teams\')');
+    win.setExportFormat('teams');
+    b = banner();
+    expect(b).toBe('✅ Large workflow with parallel steps - a team helps if they must talk to each other.');
+  });
+  it('on Agent Teams with no parallel block, the strip suggests Sub-Agents', () => {
+    agents(7);
+    win.setExportFormat('teams');
+    const b = banner();
+    expect(b.indexOf('\u{1F4A1}')).toBe(0);
+    expect(b).toContain('Sub-Agents gives each step a focused context. Try');
+    expect(b).toContain('setExportFormat(\'subagent\')');
+  });
+  it('with two agents, the strip suggests Workflow on Sub-Agents and confirms it on Workflow', () => {
+    agents(2);
+    win.setExportFormat('subagent');
+    let b = banner();
+    expect(b.indexOf('\u{1F4A1}')).toBe(0);
+    expect(b).toContain('Short linear workflow - one session can run it with full context. Try');
+    expect(b).toContain('setExportFormat(\'prompt\')');
+    win.setExportFormat('prompt');
+    expect(banner()).toBe('✅ Short linear workflow - one session can run it with full context.');
+  });
+  it('on Sub-Agents with a larger linear canvas, the strip confirms Sub-Agents with no hint and no tooltip', () => {
+    agents(7);
+    win.setExportFormat('subagent');
+    expect(banner()).toBe('✅ Sub-Agents gives each step a focused context.');
+    expect(strip().hasAttribute('title')).toBe(false);
+  });
+  it('the advice is one line that never wraps: every text is short and the strip cuts it off before it wraps', () => {
+    const seen = [];
+    SHAPES.forEach(c => ['prompt', 'subagent', 'teams', 'sdk', 'claude'].forEach(f => { resetState(); if (c[1]) fork(); agents(c[0]); win.setExportFormat(f); seen.push(strip().querySelector('.format-rec-text').textContent); }));
+    seen.forEach(x => expect(x.slice(0, 30) + ':' + (x.length <= 110)).toBe(x.slice(0, 30) + ':true'));
+    const cs = win.getComputedStyle(strip().querySelector('.format-rec-text'));
+    expect(cs.whiteSpace).toBe('nowrap');
+    expect(cs.textOverflow).toBe('ellipsis');
+  });
+  it('the advice changes no generated prompt: the output is the same before and after the strip is drawn', () => {
+    win.loadPreset('parallel_research');
+    const before = ['genWorkflow', 'genSubAgents', 'genAgentTeams', 'genAgentSDK', 'genClaudePrompt'].map(f => win[f]());
+    win.updateFormatRec(); win.getFormatRecommendation();
+    const after = ['genWorkflow', 'genSubAgents', 'genAgentTeams', 'genAgentSDK', 'genClaudePrompt'].map(f => win[f]());
+    expect(JSON.stringify(after) === JSON.stringify(before)).toBe(true);
+  });
+  it('the format tab tooltips do not name a product, and the Agent Teams tooltip gives the reason to choose it', () => {
+    const tip = f => win.document.querySelector('.format-tab[data-format="' + f + '"]').title;
+    expect(tip('prompt')).toBe('One prompt that a single session runs, playing each role in turn. Simplest - best for a short workflow.');
+    expect(tip('teams')).toContain('Choose it when parallel steps must talk to each other');
+  });
+});
+
+describe('Small helpers hold their contracts when called directly', () => {
+  beforeEach(() => { resetState(); });
+  afterEach(() => { win.setExportFormat('subagent'); });
+
+  it('telemetryClean removes backticks and asterisks, trims, and turns an empty value into an empty string', () => {
+    expect(win.telemetryClean('  `run` **one**  ')).toBe('run one');
+    expect(win.telemetryClean(null)).toBe('');
+    expect(win.telemetryClean(undefined)).toBe('');
+    expect(win.telemetryClean(42)).toBe('42');
+  });
+  it('telemetryAttr writes a string attribute that parses as JSON, with quotes and backslashes escaped', () => {
+    const a = JSON.parse(win.telemetryAttr('step', 'say "hi" \\ now'));
+    expect(a.key).toBe('step');
+    expect(a.value.stringValue).toBe('say "hi" \\ now');
+    expect(JSON.parse(win.telemetryAttr(7, 3)).value.stringValue).toBe('3');
+  });
+  it('telemetryIntAttr writes an integer attribute as a JSON string value, as OTLP expects', () => {
+    const a = JSON.parse(win.telemetryIntAttr('seq', 12));
+    expect(a.key).toBe('seq');
+    expect(a.value.intValue).toBe('12');
+    expect('stringValue' in a.value).toBe(false);
+  });
+  it('monitorRecordAnchor makes a heading anchor: tags and entities removed, lower case, spaces to single hyphens', () => {
+    expect(win.monitorRecordAnchor('Review focus')).toBe('review-focus');
+    expect(win.monitorRecordAnchor('  <code>Surface</code> area (file -&gt; role)  ')).toBe('surface-area-file-role');
+    expect(win.monitorRecordAnchor('Gotchas / non-obvious')).toBe('gotchas-non-obvious');
+    expect(win.monitorRecordAnchor('')).toBe('');
+  });
+  it('monitorTickMatches accepts an exact match and a long contained text, and rejects a short contained text', () => {
+    const long = 'Write the retry helper and wire it into the uploader';
+    expect(win.monitorTickMatches('ab', 'ab')).toBe(true);
+    expect(win.monitorTickMatches(long, long + ' with tests')).toBe(true);
+    expect(win.monitorTickMatches(long + ' with tests', long)).toBe(true);
+    expect(win.monitorTickMatches('ab', 'abc')).toBe(false);
+    expect(win.monitorTickMatches(long, 'A different task about the export file format')).toBe(false);
+  });
+  it('monitorTimeLabel gives a clock time for today, a date for another day, and nothing for no time', () => {
+    expect(win.monitorTimeLabel(0)).toBe('');
+    expect(win.monitorTimeLabel(undefined)).toBe('');
+    expect(/^\d\d:\d\d:\d\d$/.test(win.monitorTimeLabel(Date.now()))).toBe(true);
+    expect(win.monitorTimeLabel(Date.UTC(2020, 0, 15, 12))).toBe('2020-01-15');
+  });
+  it('openSpecSlug makes a lower-case hyphen slug and never returns an empty one', () => {
+    expect(win.openSpecSlug('Plan Review')).toBe('plan-review');
+    ['API & Schema: v2!', '', null, undefined, '!!!', '  ', '---'].forEach(x => { const s = win.openSpecSlug(x); expect(String(x) + ':' + /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s)).toBe(String(x) + ':true'); });
+    expect(win.openSpecSlug('')).toBe(win.openSpecSlug(null));
+  });
+  it('exReportSafe breaks a run-report fence opener so pasted text cannot be read as a report, and leaves other text alone', () => {
+    const tick = '`'.repeat(3);
+    expect(win.exReportSafe(tick + 'awd:run\n{}\n' + tick)).toBe(tick + ' awd:run\n{}\n' + tick);
+    expect(win.exReportSafe('a ' + tick + 'awd:run b ' + tick + 'awd:run')).toBe('a ' + tick + ' awd:run b ' + tick + ' awd:run');
+    expect(win.exReportSafe(tick + 'awd:record')).toBe(tick + 'awd:record');
+    expect(win.exReportSafe('plain')).toBe('plain');
+  });
+  it('exReportTildeFence returns a fence one longer than the longest tilde run in the text, and at least four', () => {
+    expect(win.exReportTildeFence('no tildes')).toBe('~~~~');
+    expect(win.exReportTildeFence('a ~~~ b')).toBe('~~~~');
+    expect(win.exReportTildeFence('a ~~~~ b ~~ c')).toBe('~~~~~');
+    expect(win.exReportTildeFence('~~~~~~')).toBe('~~~~~~~');
+    expect(win.exReportTildeFence('')).toBe('~~~~');
+  });
+  it('extractAtlassianUrls finds work item and wiki links, drops duplicates, and ignores other links', () => {
+    const text = 'See https://acme.atlassian.net/browse/PROJ-12 and (https://acme.atlassian.net/wiki/spaces/ENG/pages/1) again https://acme.atlassian.net/browse/PROJ-12, not https://example.com/browse/PROJ-9';
+    const urls = win.extractAtlassianUrls(text);
+    expect(urls.length).toBe(2);
+    expect(urls[0]).toBe('https://acme.atlassian.net/browse/PROJ-12');
+    expect(urls[1]).toBe('https://acme.atlassian.net/wiki/spaces/ENG/pages/1');
+    expect(win.extractAtlassianUrls('').length).toBe(0);
+    expect(win.extractAtlassianUrls(null).length).toBe(0);
+    expect(win.extractAtlassianUrls('https://jira.example.org/browse/PROJ-3')[0]).toBe('https://jira.example.org/browse/PROJ-3');
+  });
+  it('normalizePathList trims, drops empty and non-string entries, keeps the first of a duplicate, and accepts a non-array', () => {
+    expect(JSON.stringify(win.normalizePathList([' docs/rules ', '', 'docs/rules', 3, null, 'src']))).toBe('["docs/rules","src"]');
+    expect(JSON.stringify(win.normalizePathList(null))).toBe('[]');
+    expect(JSON.stringify(win.normalizePathList('docs'))).toBe('[]');
+    expect(JSON.stringify(win.normalizePathList([]))).toBe('[]');
+  });
+  it('isLongContextModel is true only for a model value that ends in -1m', () => {
+    expect(win.isLongContextModel('opus-1m')).toBe(true);
+    expect(win.isLongContextModel('opus')).toBe(false);
+    expect(win.isLongContextModel('opus-1m-x')).toBe(false);
+    expect(win.isLongContextModel('')).toBe(false);
+    expect(win.isLongContextModel(null)).toBe(false);
+  });
+  it('explainHeadingLevel uses a third-level heading for the Workflow and Agent SDK formats and a second-level one for the rest', () => {
+    expect(win.explainHeadingLevel('prompt')).toBe('###');
+    expect(win.explainHeadingLevel('sdk')).toBe('###');
+    ['subagent', 'teams', 'claude', undefined].forEach(f => expect(String(f) + ':' + win.explainHeadingLevel(f)).toBe(String(f) + ':##'));
+  });
+  it('isSequentialFormat is true on the Workflow and Claude.ai tabs and false on the other three', () => {
+    const seen = {};
+    ['prompt', 'subagent', 'teams', 'sdk', 'claude'].forEach(f => { win.setExportFormat(f); seen[f] = win.isSequentialFormat(); });
+    expect(JSON.stringify(seen)).toBe('{"prompt":true,"subagent":false,"teams":false,"sdk":false,"claude":true}');
+  });
+  it('taskHasContent is true for a description, an acceptance text, or a changed label, and false for an untouched task', () => {
+    const base = win.NODE_DEFAULTS.task.label;
+    expect(win.taskHasContent({ label: base, config: {} })).toBe(false);
+    expect(win.taskHasContent({ label: '  ', config: { description: '   ', acceptance: '' } })).toBe(false);
+    expect(win.taskHasContent({ label: base, config: { description: 'Do the thing' } })).toBe(true);
+    expect(win.taskHasContent({ label: base, config: { acceptance: 'It works' } })).toBe(true);
+    expect(win.taskHasContent({ label: 'Ship the export', config: {} })).toBe(true);
   });
 });
 

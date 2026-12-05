@@ -463,6 +463,7 @@ svg.canvas{width:100%;height:100%;display:block}
   font-size:10px;color:var(--text3);background:rgba(59,130,246,.05);
   border-bottom:1px solid var(--border);min-height:24px;line-height:1.4}
 .format-rec:empty{display:none}
+.format-rec-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .format-rec strong{color:var(--accent);font-weight:600;cursor:pointer}
 .format-rec strong:hover{text-decoration:underline}
 /* Memory toggle */
@@ -1153,9 +1154,9 @@ svg.canvas{width:100%;height:100%;display:block}
 <div class="prompt-area" id="promptArea">
   <div class="prompt-header">
     <div class="format-tabs">
-      <button class="format-tab" data-format="prompt" onclick="setExportFormat('prompt')" title="One prompt Claude Code runs in a single session, playing each role in turn. Simplest - best for a short workflow.">Workflow</button>
+      <button class="format-tab" data-format="prompt" onclick="setExportFormat('prompt')" title="One prompt that a single session runs, playing each role in turn. Simplest - best for a short workflow.">Workflow</button>
       <button class="format-tab active" data-format="subagent" onclick="setExportFormat('subagent')" title="Each step delegated to its own sub-agent with a fresh, isolated context. The default - best for long or context-heavy workflows.">Sub-Agents</button>
-      <button class="format-tab" data-format="teams" onclick="setExportFormat('teams')" title="Agents run concurrently as a team, coordinating through a shared handoff file. Best for genuinely parallel work. (Preview)">Agent Teams<span class="tab-badge">Preview</span></button>
+      <button class="format-tab" data-format="teams" onclick="setExportFormat('teams')" title="Agents run concurrently as a team, coordinating through a shared handoff file. Choose it when parallel steps must talk to each other (researchers who challenge each other's findings, builders who must agree on a contract). (Preview)">Agent Teams<span class="tab-badge">Preview</span></button>
       <button class="format-tab" data-format="sdk" onclick="setExportFormat('sdk')" title="Python using the Anthropic Agent SDK - wire the workflow into your own pipeline or automation.">Agent SDK<span class="tab-badge">Python</span></button>
       <button class="format-tab" data-format="claude" onclick="setExportFormat('claude')" title="A simplified conversational prompt for Claude.ai, with no CLI tools.">Claude.ai</button>
     </div>
@@ -11207,40 +11208,35 @@ function isSequentialFormat() {
   return state.exportFormat === 'prompt' || state.exportFormat === 'claude';
 }
 
+// Format advice: Workflow for 1-2 linear agents, Agent Teams for 12+ agents with a parallel block, Sub-Agents
+// otherwise (with a judgment hint for Agent Teams on any smaller parallel block). UI only. One line: the strip never wraps.
+const TEAMS_REC_MIN_AGENTS = 12;
+const TEAMS_TALK_DETAIL = 'Sub-Agents fits most workflows: each step gets its own focused context, and parallel steps still run at the same time. Agent Teams lets parallel steps message each other directly. Choose it only when they must talk to each other (researchers who challenge each other\'s findings, builders who share a contract), not when they must stay independent, such as a second review.';
+const WORKFLOW_SMALL_DETAIL = 'Workflow runs every step in one session with the full shared context, which suits one or two short steps. Sub-Agents gives each step its own focused context, which holds up as the work grows.';
 function getFormatRecommendation() {
-  const agents = state.nodes.filter(n => n.type === 'agent');
+  const agentCount = state.nodes.filter(n => n.type === 'agent').length;
   const hasParallel = state.nodes.some(n => n.type === 'parallel');
-  const agentCount = agents.length;
   if (agentCount === 0) return null;
-
-  let rec, why;
-  if (agentCount <= 2 && !hasParallel) {
-    rec = 'claude';
-    why = 'Simple linear workflow - a single Claude conversation handles this well.';
-  } else if (hasParallel && agentCount >= 4) {
-    rec = 'teams';
-    why = 'Parallel agents with 4+ steps - Agent Teams can run them concurrently.';
-  } else if (hasParallel || agentCount >= 3) {
-    rec = 'subagent';
-    why = 'Multi-step workflow - Sub-Agents gives each step a focused context window.';
-  } else {
-    rec = 'claude';
-    why = 'Straightforward workflow - a single Claude conversation works well here.';
-  }
-  return { format: rec, why };
+  if (agentCount <= 2 && !hasParallel) return { format: 'prompt', why: 'Short linear workflow - one session can run it with full context.', also: null, detail: WORKFLOW_SMALL_DETAIL };
+  if (hasParallel && agentCount >= TEAMS_REC_MIN_AGENTS) return { format: 'teams', why: 'Large workflow with parallel steps - a team helps if they must talk to each other.', also: null, detail: TEAMS_TALK_DETAIL };
+  const rec = { format: 'subagent', why: 'Sub-Agents gives each step a focused context.', also: null, detail: '' };
+  if (hasParallel) { rec.also = { format: 'teams', why: 'If the parallel steps must talk to each other, try', keep: 'Keep Agent Teams only if the parallel steps must talk to each other.' }; rec.detail = TEAMS_TALK_DETAIL; }
+  return rec;
 }
 
 function updateFormatRec() {
   const el = $('formatRec');
   if (!el) return;
   const rec = getFormatRecommendation();
-  if (!rec) { el.innerHTML = ''; return; }
+  if (!rec) { el.innerHTML = ''; el.removeAttribute('title'); return; }
   const labels = { prompt:'Workflow', subagent:'Sub-Agents', teams:'Agent Teams', sdk:'Agent SDK', claude:'Claude.ai' };
-  if (state.exportFormat === rec.format) {
-    el.innerHTML = '\u2705 ' + rec.why;
-  } else {
-    el.innerHTML = '\u{1F4A1} ' + rec.why + ' Try <strong onclick="setExportFormat(\'' + rec.format + '\')">' + labels[rec.format] + '</strong>';
-  }
+  const link = f => '<strong onclick="setExportFormat(\'' + f + '\')">' + labels[f] + '</strong>';
+  let html;
+  if (state.exportFormat === rec.format) html = '\u2705 ' + (rec.also ? 'Sub-Agents fits. ' + rec.also.why + ' ' + link(rec.also.format) : rec.why);
+  else if (rec.also && state.exportFormat === rec.also.format) html = '\u{1F4A1} ' + rec.also.keep + ' Otherwise try ' + link(rec.format);
+  else html = '\u{1F4A1} ' + rec.why + ' Try ' + link(rec.format);
+  el.innerHTML = '<span class="format-rec-text">' + html + '</span>';
+  if (rec.detail) el.title = rec.detail; else el.removeAttribute('title');
 }
 
 // The amend presets (Touch-Up, Record Sync) work on a unit of work the Requirements box
