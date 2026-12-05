@@ -2,6 +2,9 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-05 - self-improvement-loop - the record gains three optional sections: What changes, Assumptions, Run anomalies; Review focus is written only where it lowers what a reader must look at closely - .workflow/self-improvement-loop.md
+2026-12-04 - self-improvement-loop - Keep items apart: one-per-line items are list items (checkbox or bullet) and ids lead in bold, so a record does not collapse into one paragraph in a viewer; form only - .workflow/self-improvement-loop.md
+2026-12-04 - pre-registered-eval - each eval criterion is a Markdown list item with its id in bold, not a bare line - .workflow/pre-registered-eval.md
 2026-12-03 - live-run-monitor - a Record tab shows the run's durable record rendered and current; the run keeps a copy in its memory folder so the tab works with one watch - .workflow/live-run-monitor.md
 2026-12-03 - self-improvement-loop - the record gains a 12-line Review focus section for reviewers in runs that change code - .workflow/self-improvement-loop.md
 2026-12-02 - run-telemetry-otlp - record shape 2: outcome replaces status (a log backend read it as the level), fixed result words per event, attempt-numbered cycle, seq and duration_s as numbers - .workflow/run-telemetry-otlp.md
