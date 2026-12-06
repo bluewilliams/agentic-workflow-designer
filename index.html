@@ -1881,6 +1881,12 @@ let deliveryHold = null;   // the host's name while it holds delivery
 function outCfg(n) {
   const c = (n && n.config) || {};
   if (deliveryHold && c.format !== 'report' && c.format !== 'docs') return Object.assign({}, c, blankDelivery());
+  return outCfgUnheld(n);
+}
+// What the node delivers with no hold: a portable copy stores this, so a held page never writes the
+// hold into the job (the plan carries the hold in its managed spec instead).
+function outCfgUnheld(n) {
+  const c = (n && n.config) || {};
   if (c.format !== 'default') return c;
   const d = effectiveDelivery(state.defaultDelivery);
   return Object.assign({}, c, { format: d.format, branching: d.branching, targetBranch: d.targetBranch, branchPattern: d.branchPattern, integrationBranch: d.integrationBranch });
@@ -4811,7 +4817,7 @@ function applyWorkflowContext(p, mode) {
 function serializeNodes(opts) {
   const nodes = JSON.parse(JSON.stringify(state.nodes));
   if (opts && opts.portable) nodes.forEach(n => {
-    if (n.type === 'output' && n.config && n.config.format === 'default') n.config = JSON.parse(JSON.stringify(outCfg(n)));
+    if (n.type === 'output' && n.config && n.config.format === 'default') n.config = JSON.parse(JSON.stringify(outCfgUnheld(n)));
     if (n.type === 'agent' && n.config && n.config.agentType === EVAL_AUTHOR_ROLE && n.config.evalHome !== 'record' && n.config.evalHome !== 'file') n.config.evalHome = state.defaultEvalHome === 'file' ? 'file' : 'record';   // the file is the job: it must not depend on the importer's sidebar
   });
   return nodes;

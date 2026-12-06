@@ -24174,7 +24174,7 @@ describe('Agent API facade 1.3: plans, analysis, documents, imports, libraries, 
   const setDefaultDelivery = d => { win.state.defaultDelivery = win.normalizeDelivery(d); win.renderDefaultDelivery(); };   // as the sidebar Default Delivery row sets it
   const cleanDelivery = fn => clean(() => { try { fn(); } finally { setDefaultDelivery({ format: 'code' }); } });   // the suite reset does not clear Default Delivery
 
-  it('a delivery hold makes every preset emit, in all five formats, what it emits with its code Output nodes on Leave Uncommitted, and release gives back the original text', cleanDelivery(() => {
+  it('a delivery hold makes every preset emit, in all five formats, what it emits with its code Output nodes on Leave Uncommitted, while the nodes and their exported copy keep what they store, and release gives back the original text', cleanDelivery(() => {
     const off = [];
     A().listPresets().forEach(p => {
       A().loadPreset(p.id);
@@ -24185,14 +24185,27 @@ describe('Agent API facade 1.3: plans, analysis, documents, imports, libraries, 
       setDefaultDelivery(PR);
       const first = codeOutputs()[0];
       if (first) A().updateNode(first.id, { config: { format: 'commit' } });
-      const before = outputs(), stored = nodesSig();
+      const before = outputs(), stored = nodesSig(), exported = JSON.stringify(A().exportPlan().workflow.canvas.nodes);
       A().manage({ host: 'example-host', delivery: 'uncommitted' });
       if (outputs() !== want) off.push(p.id + ':held');
       if (nodesSig() !== stored) off.push(p.id + ':stored');
+      if (JSON.stringify(A().exportPlan().workflow.canvas.nodes) !== exported) off.push(p.id + ':exported');
       A().manage(null);
       if (outputs() !== before) off.push(p.id + ':released');
     });
     expect(off.join(' ')).toBe('');
+  }));
+
+  it('a held page exports an Output node on Default as the delivery it has with no hold, so the hold never enters the saved job', cleanDelivery(() => {
+    A().loadPreset('feature');
+    setDefaultDelivery(PR);
+    const out = win.state.nodes.find(n => n.type === 'output');
+    expect(out.config.format).toBe('default');
+    const exported = () => A().exportPlan().workflow.canvas.nodes.find(n => n.id === out.id).config;
+    const free = JSON.stringify(exported());
+    A().manage({ host: 'example-host', delivery: 'uncommitted' });
+    expect(exported().format).toBe('pr');
+    expect(JSON.stringify(exported())).toBe(free);
   }));
 
   it('a delivery hold leaves Report and Documentation outputs exactly as they were', clean(() => {
