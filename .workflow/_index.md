@@ -166,7 +166,7 @@ Scan-then-open: read this index first, match an entry against the files or capab
 - record: .workflow/page-grid-pinning.md
 - intent: the four body-grid panels (sidebar, canvas, resize handle, prompt panel) are pinned to their grid cells and implicit rows are zero height, so an in-flow element a browser extension injects into <body> can never take a cell: before, it pushed the canvas to the middle and dropped the prompt panel into the 320px sidebar column, clipping the format tabs and the Copy button.
 - files: index.html (body grid, .sidebar, .main-area, .prompt-resize, .prompt-area), tests.html (page grid suite)
-- status: current | date: 2026-10-23 | note: narrow windows (column shrinks, toolbar wraps, labels collapse to icons below a 1150px column). Earlier: created from a colleague's report; reproduced and proven in headless Chrome. 1818.
+- status: current | date: 2026-12-06 | note: one-row toolbar (labels collapse to icons whenever the row would wrap). Earlier: narrow windows (column shrinks, toolbar wraps, labels collapse to icons below a 1150px column). Earlier: created from a colleague's report; reproduced and proven in headless Chrome. 1818.
 
 ## model-label-floating
 

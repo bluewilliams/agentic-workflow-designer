@@ -308,6 +308,7 @@ body.sidebar-rail{grid-template-columns:var(--rail-w) 1fr}
 .toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;
   background:var(--surface);border-bottom:1px solid var(--border);min-height:44px;flex-shrink:0}
 @container (max-width: 1150px){.toolbar .btn .lbl{display:none}}
+.toolbar.compact .btn .lbl{display:none}
 .toolbar .sep{width:1px;height:20px;background:var(--border);margin:0 4px}
 .toolbar .info{font-size:11px;color:var(--text3);margin-left:auto}
 .canvas-wrap{flex:1;position:relative;overflow:hidden;cursor:default}
@@ -8227,6 +8228,34 @@ function enhanceSelect(sel) {
   document.addEventListener('click', function() { closeAllCustomSelects(null); });
 })();
 // === end Unified dropdowns ===
+
+// The toolbar stays one row. When its items would wrap (a host's extra button, a validation badge,
+// a narrow window), the labelled buttons collapse to their icons (each keeps its title and
+// aria-label), and the labels come back once the row fits again. The 1150px container query still
+// hides them on a narrow column; this covers every other width.
+function toolbarWraps(tb) {
+  const items = Array.from(tb.children).filter(c => c.offsetParent !== null);
+  if (items.length < 2) return false;
+  const top = Math.min.apply(null, items.map(c => c.offsetTop));
+  const row = Math.max.apply(null, items.map(c => c.offsetHeight));   // items are centered in the row, so a short one sits lower
+  return items.some(c => c.offsetTop >= top + row);
+}
+function fitToolbar() {
+  const tb = document.querySelector('.toolbar');
+  if (!tb) return;
+  tb.classList.remove('compact');
+  if (toolbarWraps(tb)) tb.classList.add('compact');
+}
+function initToolbarFit() {
+  const tb = document.querySelector('.toolbar');
+  if (!tb) return;
+  let queued = false;
+  const later = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fitToolbar(); }); };
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(later).observe(tb);
+  // A button shown or hidden, or a badge's text changing, can make the row wrap without a resize.
+  if (typeof MutationObserver !== 'undefined') new MutationObserver(later).observe(tb, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+  fitToolbar();
+}
 
 // Context menu
 function showContextMenu(x, y) {
@@ -18732,6 +18761,7 @@ renderSavedWorkflowList();
 if (typeof renderAgentPalette === 'function') renderAgentPalette();
 if (typeof initRepoConnect === 'function') initRepoConnect();
 if (typeof initRunMonitor === 'function') initRunMonitor();
+initToolbarFit();
 validateStoryInput();
 awdRegisterWebMCP(_awdModelContext());
 </script>
