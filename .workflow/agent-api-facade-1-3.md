@@ -9,7 +9,7 @@ Context: direct session, director-requested, so a host that boots the page headl
 - `importWorkflow(text)` follows Import (paste): designer JSON (raw or fenced; a `format` other than the designer's is refused), an `awd:meta` schema, a foreign OpenSpec schema (`artifacts:`). A team settings file or a run report is refused with the method to use.
 - `refinePrompt` / `planPrompt` return the button prompts (`buildRefinePromptText`, `buildPlanPromptText`, factored out of the buttons); `renderLibraryPrompt` fills a Prompt Library prompt (`fillLibPrompt`, factored out of the dialog). No prompt text changed.
 - `feedMonitor` shows a run from pushed files as a `fed` watch: never scanned, never saved as a picked folder, LIVE while fed.
-- `setOptions` takes `telemetryEndpointFromClaudeSettings` (host-only: no sidebar control, never saved). On with a blank endpoint: the prompt reads `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` from the environment, else that one key from the `env` block of the Claude Code settings file. Off (the default): unchanged.
+- `setOptions` takes `telemetryEndpointFromClaudeSettings`, also the **Blank endpoint: also read the Claude Code settings** checkbox in the run telemetry fields (off by default, saved in the preferences). On with a blank endpoint: the prompt reads `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` from the environment, else that one key from the `env` block of the Claude Code settings file. Off (the default): unchanged.
 - Fix: `setOptions` with `verifyFailRun` refreshes the verify status line, as the sidebar switch does.
 - `loadPlan`, `ingestRunReports`, `feedMonitor` cannot run inside a batch.
 
@@ -20,7 +20,7 @@ A bridge kept its own wrappers for each of these; two implementations drift. The
 ## Approach and decisions
 
 - Reads return copies and change nothing; mutators are one undo step through `_awdStep`.
-- The telemetry switch has no sidebar control: the frozen guards (E16, E20, E61, E62) pin the controls and saved keys, and a standalone user enters a URL.
+- The telemetry switch first shipped host-only, because the frozen guards (E16, E20, E61, E62) pin the sidebar controls and saved keys. The director then asked for the checkbox, so the guards were migrated deliberately (see History).
 - Refactors copied a downstream host's identical factoring so its next port merges clean; one comment names the agent API.
 - `setSources` validation moved into `_awdCheckSources` so `loadPlan` checks sources the same way.
 
@@ -31,4 +31,5 @@ A bridge kept its own wrappers for each of these; two implementations drift. The
 
 ## History
 
+- 2026-12-05: the director asked for the telemetry switch as a sidebar checkbox for standalone users: added in the run telemetry fields, off by default, saved and restored with the preferences, synced when setOptions sets it. Guard migration, deliberate and limited to the new control: GOLD controls 38 -> 39 (E16, E20), prefs gain telemetryEndpointFromClaudeSettings (E16, E20, E61), ui input 27 -> 28 (E62). Also: the fork error reads "is not a parallel fork (its type is agent)". 2349 -> 2350.
 - 2026-12-05: created (by direct session). Two test mistakes fixed before landing (a const not exposed to the test iframe; an agent that already had a loop).

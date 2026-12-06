@@ -1040,6 +1040,10 @@ svg.canvas{width:100%;height:100%;display:block}
     </div>
     <div id="telemetryFields" style="display:none">
       <input type="text" id="telemetryEndpoint" placeholder="OTLP logs URL (blank: environment)" title="The collector's logs URL (for example https://collector.example.com/v1/logs). Leave blank to use the OTEL_EXPORTER_OTLP_LOGS_ENDPOINT environment variable already configured on the machine that runs the workflow - the standard OpenTelemetry setting. Credentials never go here: a collector that needs headers reads OTEL_EXPORTER_OTLP_HEADERS from the environment." oninput="setTelemetryField('telemetryEndpoint', this.value)" class="story-input" style="min-height:auto;padding:6px 8px;font-family:inherit;font-size:12px;margin-top:4px"/>
+      <label class="memory-toggle" id="telemetryClaudeSettingsRow" style="margin-top:4px" title="Off: a blank endpoint means only the OTEL_EXPORTER_OTLP_LOGS_ENDPOINT environment variable, which Claude Code does not pass to the commands it runs. On: when the environment does not have it, the orchestrator reads that one key from the env block of the Claude Code settings file, where an installer usually puts it. Nothing else is read from that file.">
+        <input type="checkbox" id="telemetryClaudeSettingsToggle" onchange="toggleTelemetryClaudeSettings()"/>
+        <span style="font-size:12px">Blank endpoint: also read the Claude Code settings</span>
+      </label>
       <select id="telemetrySink" class="story-input" style="min-height:auto;padding:6px 8px;font-size:12px;margin-top:4px;width:100%" onchange="setTelemetrySink(this.value)" title="Where the orchestrator sends each event. OTLP endpoint: one HTTP POST per event to the collector above. MCP tool: one call per event to a tool the harness driving this run exposes, so the harness receives events in-process with no network path to configure. Both: the collector and the tool.">
         <option value="otlp">Send to the OTLP endpoint</option>
         <option value="mcp">Send to an MCP tool</option>
@@ -3420,7 +3424,7 @@ let state = {
   telemetrySink: 'otlp',    // where run events go: 'otlp' (the collector), 'mcp' (a tool the driving harness exposes), or 'both'
   telemetryTool: '',        // the MCP tool name for the 'mcp' and 'both' sinks
   telemetryUser: '',
-  telemetryEndpointFromClaudeSettings: false,   // host-only (awd.setOptions, no sidebar control, never saved): with a blank endpoint the prompt also reads the Claude Code settings file
+  telemetryEndpointFromClaudeSettings: false,   // with a blank endpoint the prompt also reads the Claude Code settings file (off: the environment only)
   mcpGithub: false,
   mcpAtlassian: true,
   mcpCodeSearch: true,
@@ -4106,10 +4110,16 @@ function toggleTelemetry() {
   updatePrompt();
   savePrefs();
 }
+function toggleTelemetryClaudeSettings() {
+  state.telemetryEndpointFromClaudeSettings = $('telemetryClaudeSettingsToggle').checked;
+  updatePrompt();
+  savePrefs();
+}
 
 function renderTelemetryFields() {
   const f = $('telemetryFields');
   if (f) f.style.display = state.telemetryEnabled ? '' : 'none';
+  const cs = $('telemetryClaudeSettingsToggle'); if (cs) cs.checked = !!state.telemetryEndpointFromClaudeSettings;
   const sel = $('telemetrySink'); if (sel) { sel.value = telemetrySinkValue(); refreshEnhancedSelect(sel); }
   const tool = $('telemetryTool'); if (tool) { tool.style.display = telemetrySinkValue() === 'otlp' ? 'none' : ''; if (tool.value !== (state.telemetryTool || '')) tool.value = state.telemetryTool || ''; }
 }
@@ -4261,6 +4271,7 @@ function savePrefs() {
       telemetryService: state.telemetryService,
       telemetryTags: state.telemetryTags,
       telemetryUser: state.telemetryUser,
+      telemetryEndpointFromClaudeSettings: state.telemetryEndpointFromClaudeSettings,
       telemetrySink: state.telemetrySink,
       telemetryTool: state.telemetryTool,
       mcpCodeSearch: state.mcpCodeSearch,
@@ -4339,6 +4350,7 @@ function restorePrefs() {
       if (typeof p[k] === 'string') { state[k] = telemetryClean(p[k]); const el = $(k); if (el) el.value = state[k]; }
     });
     if (typeof p.telemetrySink === 'string' && TELEMETRY_SINKS.indexOf(p.telemetrySink) !== -1) state.telemetrySink = p.telemetrySink;
+    if (p.telemetryEndpointFromClaudeSettings !== undefined) state.telemetryEndpointFromClaudeSettings = !!p.telemetryEndpointFromClaudeSettings;
     renderTelemetryFields();
     if (p.mcpAtlassian !== undefined) {
       state.mcpAtlassian = !!p.mcpAtlassian;
@@ -17531,7 +17543,7 @@ function _awdApplySidebar(values) {
   if (has('activePreset')) state.activePreset = values.activePreset;
   ['pins', 'telemetryEnabled', 'telemetryEndpoint', 'telemetryService', 'telemetryTags', 'telemetrySink', 'telemetryTool'].forEach(k => { if (has(k)) applyTeamSetting(k, values[k]); });
   if (has('telemetryUser')) { state.telemetryUser = telemetryClean(values.telemetryUser); const f = $('telemetryUser'); if (f) f.value = state.telemetryUser; }   // cleaned as typing cleans it
-  if (has('telemetryEndpointFromClaudeSettings')) state.telemetryEndpointFromClaudeSettings = values.telemetryEndpointFromClaudeSettings;   // host-only: no control to sync
+  if (has('telemetryEndpointFromClaudeSettings')) { state.telemetryEndpointFromClaudeSettings = values.telemetryEndpointFromClaudeSettings; renderTelemetryFields(); }
   ['appSourcePath', 'appSourceBranch', 'uiContextNotes'].forEach(k => { if (has(k)) { const f = $(_AWD_FIELDS[k]); if (f) f.value = values[k]; } });
   if (has('appSourceAccess')) { const f = $('appSourceAccess'); if (f) { f.value = values.appSourceAccess; refreshEnhancedSelect(f); } }
   ['name', 'story', 'plan'].forEach(k => { if (has(k)) _awdType(_AWD_FIELDS[k], values[k]); });
@@ -18326,7 +18338,7 @@ function _awdAcceptanceCriteria(text) {
 // Graph helpers the canvas offers beyond addNode and connect.
 function _awdForkById(method, id) {
   const n = _awdNodeById(method, id);
-  if (n.type !== 'parallel') _awdFail(method, _awdShow(id) + ' is a ' + n.type + ' node, not a parallel fork');
+  if (n.type !== 'parallel') _awdFail(method, _awdShow(id) + ' is not a parallel fork (its type is ' + n.type + ')');
   return n;
 }
 function _awdAddBranch(forkId) {
