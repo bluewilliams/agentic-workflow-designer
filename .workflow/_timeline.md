@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-05 - agent-api-facade-1-3 - addNode and updateNode refuse an effort, depth, maxTurns, or config key the panel could never set, so a typo cannot reach the prompt - .workflow/agent-api-facade-1-3.md
 2026-12-05 - agent-api-facade-1-3 - the telemetry switch gets a sidebar checkbox for standalone users (off by default, saved); the guards migrate by exactly that control and key - .workflow/agent-api-facade-1-3.md
 2026-12-05 - agent-api-facade-1-3 - a headless host can do everything through window.awd (plans, analysis, documents, imports, libraries, graph helpers, a fed run monitor); a host-only switch reads the telemetry endpoint from the Claude Code settings - .workflow/agent-api-facade-1-3.md
 2026-12-05 - agent-api-facade-1-2 - setOptions reaches every sidebar setting, getOptions reads them back, and manage lets a host hold settings, hide their parts behind a note, limit the format tabs, and see every set-back - .workflow/agent-api-facade-1-2.md

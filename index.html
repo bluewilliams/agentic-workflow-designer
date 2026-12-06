@@ -17621,6 +17621,9 @@ function _awdMethod(name, fn) {
 }
 function _awdText(method, text) { if (typeof text !== 'string') _awdFail(method, 'text must be a string, got ' + _awdShow(text)); }
 function _awdLabel(method, label) { if (label !== undefined && typeof label !== 'string') _awdFail(method, 'label must be a string, got ' + _awdShow(label)); }
+// Every key a node config holds, across node types: the defaults, the panels, review loops, evals,
+// research forks, and branching. A key outside it is a typo that would be stored and never read.
+const _AWD_CONFIG_KEYS = ['acceptance', 'adversaryRole', 'agentType', 'branchName', 'branchPattern', 'branching', 'condition', 'defectPosture', 'deliverable', 'depth', 'description', 'effort', 'evalAmbiguity', 'evalHome', 'evalReplaced', 'evaluationBias', 'format', 'integrationBranch', 'maxRevisions', 'maxTurns', 'model', 'noLabel', 'notes', 'options', 'prompt', 'researchMode', 'reviewLoopDecisionFor', 'reviewLoopFor', 'reviewLoopKind', 'source', 'strategy', 'targetBranch', 'tools', 'writingStyle', 'yesLabel'];
 function _awdConfig(method, type, config) {
   if (config === undefined) return;
   if (!_awdIsObject(config)) _awdFail(method, 'config must be an object, got ' + _awdShow(config));
@@ -17628,6 +17631,23 @@ function _awdConfig(method, type, config) {
   if (config.agentType !== undefined && !AGENT_TYPES.some(t => t.id === config.agentType)) _awdFail(method, 'unknown agentType ' + _awdShow(config.agentType) + ' (one of ' + AGENT_TYPES.map(t => t.id).join(', ') + ')');
   if (config.model !== undefined && !MODELS.some(m => m.value === config.model)) _awdFail(method, 'unknown model ' + _awdShow(config.model) + ' (one of ' + MODELS.map(m => m.value).join(', ') + ')');
   if (config.tools !== undefined && !(Array.isArray(config.tools) && config.tools.every(t => typeof t === 'string'))) _awdFail(method, 'tools must be an array of tool names, got ' + _awdShow(config.tools));
+}
+// A canvas edit stores the config as given, so it is checked as the panel would set it. (pushAgents keeps
+// its own contract: the library keeps its key set and reports what it filled or dropped as coerced.)
+// held: the config the node has now (updateNode), so a key it already carries can be sent back as is.
+function _awdNodeConfig(method, type, config, held) {
+  _awdConfig(method, type, config);
+  if (config === undefined) return;
+  Object.keys(config).forEach(k => {
+    if (_AWD_CONFIG_KEYS.indexOf(k) === -1 && !(held && Object.prototype.hasOwnProperty.call(held, k))) _awdFail(method, 'unknown config key ' + _awdShow(k) + ' (one of ' + _AWD_CONFIG_KEYS.join(', ') + ')');
+  });
+  if (type !== 'agent') return;
+  // The values the Effort and Depth selects offer ('' inherits / is standard), the same ones a loaded workflow is snapped to.
+  if (config.effort !== undefined && config.effort !== '' && EFFORT_LEVELS.indexOf(config.effort) === -1) _awdFail(method, 'unknown effort ' + _awdShow(config.effort) + ' (one of \'\', ' + EFFORT_LEVELS.join(', ') + ')');
+  if (config.depth !== undefined && config.depth !== '' && DEPTH_LEVELS.indexOf(config.depth) === -1) _awdFail(method, 'unknown depth ' + _awdShow(config.depth) + ' (one of \'\', ' + DEPTH_LEVELS.join(', ') + ')');
+  // As the Max Turns field stores it: a whole number, 0 for no turn budget.
+  if (config.maxTurns !== undefined && !(Number.isInteger(config.maxTurns) && config.maxTurns >= 0)) _awdFail(method, 'maxTurns must be a whole number, 0 or more, got ' + _awdShow(config.maxTurns));
+  ['prompt', 'notes'].forEach(k => { if (config[k] !== undefined && typeof config[k] !== 'string') _awdFail(method, k + ' must be a string, got ' + _awdShow(config[k])); });
 }
 // Right of the rightmost node, level with it; the presets' first spot on an empty canvas.
 function _awdNextSpot() {
@@ -17643,7 +17663,7 @@ function _awdAddNode(spec) {
   if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(NODE_DEFAULTS, type)) _awdFail('addNode', 'unknown type ' + _awdShow(type) + ' (one of ' + Object.keys(NODE_DEFAULTS).join(', ') + ')');
   _awdLabel('addNode', spec.label);
   ['x', 'y'].forEach(k => { if (spec[k] !== undefined && !(typeof spec[k] === 'number' && isFinite(spec[k]))) _awdFail('addNode', k + ' must be a finite number, got ' + _awdShow(spec[k])); });
-  _awdConfig('addNode', type, spec.config);
+  _awdNodeConfig('addNode', type, spec.config);
   const spot = _awdNextSpot();
   const x = spec.x === undefined ? spot.x : spec.x;
   const y = spec.y === undefined ? spot.y : spec.y;
@@ -17691,7 +17711,7 @@ function _awdUpdateNode(id, patch) {
   const node = _awdNodeById('updateNode', id);
   if (!_awdIsObject(patch)) _awdFail('updateNode', 'expects a patch { label, config }, got ' + _awdShow(patch));
   _awdLabel('updateNode', patch.label);
-  _awdConfig('updateNode', node.type, patch.config);
+  _awdNodeConfig('updateNode', node.type, patch.config, node.config);
   return _awdStep(() => {
     if (patch.label !== undefined) node.label = patch.label;
     if (patch.config !== undefined) {
@@ -18410,7 +18430,7 @@ function _awdBuildMethods() {
   const text = what => one('text', { type: 'string', description: what });
   const nodeFields = {
     label: { type: 'string', description: 'The node label.' },
-    config: { type: 'object', description: 'Node config. For an agent: agentType (an agent type id), model (a model value), tools (suggested tool names), prompt, notes, maxTurns. Omitted keys take the node type defaults.' }
+    config: { type: 'object', description: 'Node config. For an agent: agentType (an agent type id), model (a model value), effort (\'\' or low, medium, high, xhigh, max), depth (\'\' or exhaustive), tools (suggested tool names), prompt, notes, maxTurns (a whole number, 0 for none). Omitted keys take the node type defaults; a key no node config holds is refused.' }
   };
   const optionProps = {
     exportFormat: format,
