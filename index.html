@@ -1873,8 +1873,14 @@ function effectiveDelivery(d) {
   return d;
 }
 function outputOnDefault(n) { return !!(n && n.config && n.config.format === 'default'); }
+// A host that delivers the work itself, after its own checks (manage({ delivery: 'uncommitted' })),
+// holds every code Output node at Leave Uncommitted: Default, Commit and Pull Request resolve to it
+// here, so every reader emits the no-commit text, while the node keeps what it stores (released, it
+// delivers as before). Report and Documentation are deliverables, not deliveries, and pass through.
+let deliveryHold = null;   // the host's name while it holds delivery
 function outCfg(n) {
   const c = (n && n.config) || {};
+  if (deliveryHold && c.format !== 'report' && c.format !== 'docs') return Object.assign({}, c, blankDelivery());
   if (c.format !== 'default') return c;
   const d = effectiveDelivery(state.defaultDelivery);
   return Object.assign({}, c, { format: d.format, branching: d.branching, targetBranch: d.targetBranch, branchPattern: d.branchPattern, integrationBranch: d.integrationBranch });
@@ -7308,6 +7314,14 @@ function updateConfig() {
       [{ value:'freeform', label:'Freeform', tip: SOURCE_TIPS.freeform },{ value:'story', label:'User Story', tip: SOURCE_TIPS.story },{ value:'prd', label:'PRD', tip: SOURCE_TIPS.prd }],
       'What kind of text the Requirements field holds. Hover a source for the framing the prompt adds; Freeform adds none.');
     H[H.length] = configTextarea('Description', 'description', node.config.description, 'Input details...');
+  } else if (node.type === 'output' && deliveryHold) {
+    // Held: the director still picks the deliverable; the delivery is the host's, after its checks.
+    const _kind = node.config.format === 'report' || node.config.format === 'docs' ? node.config.format : 'code';
+    H[H.length] = configSelect('Format', 'format', _kind,
+      [{ value:'code', label:'Leave Uncommitted', tip: FORMAT_TIPS.code },{ value:'report', label:'Report', tip: FORMAT_TIPS.report },{ value:'docs', label:'Documentation', tip: FORMAT_TIPS.docs }],
+      'What the work ends in. Commit and Pull Request are set by ' + escHtml(deliveryHold) + ', which delivers the work after its own checks.');
+    H[H.length] = configInput('Deliverable', 'deliverable', node.config.deliverable);
+    H[H.length] = '<div class="config-note awd-delivery-held">Delivery: set by ' + escHtml(deliveryHold) + '. The work is left uncommitted for it.</div>';
   } else if (node.type === 'output') {
     const _dd = normalizeDelivery(state.defaultDelivery), _onDef = outputOnDefault(node), _eff = outCfg(node);
     H[H.length] = configSelect('Format', 'format', node.config.format,
@@ -12203,7 +12217,9 @@ function explainOutputNode(node, format) {
   // Provenance, not an emitted part: the delivery block below is the text, this row says where its
   // settings came from (an emitted probe here would repeat the block).
   rows.push(exRow('Default Delivery', false,
-    onDef
+    deliveryHold && node.config.format !== 'report' && node.config.format !== 'docs'
+      ? 'delivery is set by ' + deliveryHold + ", which delivers the work after its own checks: left uncommitted here (the node keeps '" + (node.config.format || 'code') + "' for when it is released)"
+    : onDef
       ? 'follows the sidebar default (' + deliverySummary(_dd) + ')' + (mine === 'code' ? ': Leave Uncommitted emits no delivery block' : ': the delivery block below is that default') + ' - pick a Format on this node to override it for this workflow'
       : (deliveryEquals(node.config, _dd) && DELIVERY_FORMATS.includes(mine) ? 'this node picks its own Format, which happens to match the sidebar default (' + deliverySummary(_dd) + ')' : 'this node overrides the sidebar default (' + deliverySummary(_dd) + ") with '" + mine + "' for this workflow"), ''));
   rows.push(exRow('Delivery block', true,
@@ -18056,12 +18072,14 @@ const _AWD_MANAGED_PARTS = {
   telemetry: { label: 'Run telemetry', els: () => [$('telemetryToggleRow'), $('telemetryFields')] }
 };
 const _AWD_SET_BACK_LIMIT = 100;   // the newest entries are kept
-let _awdManaged = null;            // { host, options, hide, formats } while a host manages the page
+let _awdManaged = null;            // { host, options, hide, formats, delivery } while a host manages the page
 let _awdSetBacks = [];
 let _awdEnforcing = false;
 function _awdManagedView() {
   if (!_awdManaged) return null;
-  return _awdCopy({ host: _awdManaged.host, options: _awdManaged.options, hide: _awdManaged.hide, formats: _awdManaged.formats, setBacks: _awdSetBacks });
+  const view = { host: _awdManaged.host, options: _awdManaged.options, hide: _awdManaged.hide, formats: _awdManaged.formats, setBacks: _awdSetBacks };
+  if (_awdManaged.delivery) view.delivery = _awdManaged.delivery;   // only while held: a host that never holds delivery sees the 1.2 shape
+  return _awdCopy(view);
 }
 // setOptions may not move a managed key: the same value passes, any other value fails.
 function _awdCheckManagedKeys(values) {
@@ -18092,8 +18110,11 @@ function _awdManage(spec) {
     _awdRenderManaged();
     return null;
   }
-  if (!_awdIsObject(spec)) fail('expects { host, options, hide, formats } or null, got ' + _awdShow(spec));
-  Object.keys(spec).forEach(k => { if (['host', 'options', 'hide', 'formats'].indexOf(k) === -1) fail('unknown key ' + _awdShow(k) + ' (one of host, options, hide, formats; or { release: true } alone)'); });
+  if (!_awdIsObject(spec)) fail('expects { host, options, hide, formats, delivery } or null, got ' + _awdShow(spec));
+  Object.keys(spec).forEach(k => { if (['host', 'options', 'hide', 'formats', 'delivery'].indexOf(k) === -1) fail('unknown key ' + _awdShow(k) + ' (one of host, options, hide, formats, delivery; or { release: true } alone)'); });
+  // delivery 'uncommitted': the host delivers the work itself after its own checks, so every code
+  // Output node is held at Leave Uncommitted (see outCfg). null releases it; absent keeps it.
+  if (spec.delivery !== undefined && spec.delivery !== null && spec.delivery !== 'uncommitted') fail("delivery must be 'uncommitted' or null, got " + _awdShow(spec.delivery));
   if (spec.host !== undefined && (typeof spec.host !== 'string' || !spec.host.trim() || spec.host.length > 60)) fail('host must be a non-empty name of at most 60 characters, got ' + _awdShow(spec.host));
   if (!_awdManaged && spec.host === undefined) fail('the first call must name the host (shown in the note where a hidden part was)');
   const options = spec.options === undefined ? {} : _awdCheckOptions('manage', spec.options, true);
@@ -18122,7 +18143,8 @@ function _awdManage(spec) {
   const held = _awdOptionValues();
   const coerced = _awdCoerced(_awdPick(apply, Object.keys(apply).filter(k => Object.prototype.hasOwnProperty.call(merged, k))), _awdPick(held, Object.keys(merged)));
   Object.keys(merged).forEach(k => { merged[k] = held[k]; });
-  _awdManaged = { host: spec.host !== undefined ? spec.host.trim() : _awdManaged.host, options: merged, hide: hide, formats: formats };
+  const delivery = spec.delivery !== undefined ? spec.delivery : (_awdManaged ? _awdManaged.delivery : null);
+  _awdManaged = { host: spec.host !== undefined ? spec.host.trim() : _awdManaged.host, options: merged, hide: hide, formats: formats, delivery: delivery };
   _awdRenderManaged();
   return _awdWithCoerced(_awdManagedView(), coerced);
 }
@@ -18131,7 +18153,26 @@ function _awdManage(spec) {
 function _awdRenderManaged() {
   document.querySelectorAll('.awd-managed-note').forEach(n => n.remove());
   document.querySelectorAll('.awd-managed-hidden').forEach(n => n.classList.remove('awd-managed-hidden'));
+  const held = _awdManaged && _awdManaged.delivery ? _awdManaged.host : null;
+  if (held !== deliveryHold) {   // the prompt, the canvas, and an open Output panel follow the hold
+    deliveryHold = held;
+    render();
+    updateConfig();
+    updatePrompt();
+  }
   if (!_awdManaged) return;
+  if (deliveryHold) {
+    const fields = $('defaultDeliveryFields');
+    const head = fields && fields.previousElementSibling;
+    if (fields) {
+      [head, fields].filter(Boolean).forEach(e => e.classList.add('awd-managed-hidden'));
+      const note = document.createElement('p');
+      note.className = 'awd-managed-note';
+      note.dataset.part = 'delivery';
+      note.textContent = 'Default Delivery: set by ' + _awdManaged.host + '.';
+      (head || fields).parentNode.insertBefore(note, head || fields);
+    }
+  }
   _awdManaged.hide.forEach(part => {
     const els = _AWD_MANAGED_PARTS[part].els().filter(Boolean);
     if (!els.length) return;
@@ -18240,7 +18281,7 @@ function _awdLoadPlan(plan) {
   });
   if (copy.managed) {
     const m = copy.managed;
-    _awdManage({ host: m.host, options: m.options || {}, hide: m.hide || [], formats: m.formats === undefined ? null : m.formats });
+    _awdManage({ host: m.host, options: m.options || {}, hide: m.hide || [], formats: m.formats === undefined ? null : m.formats, delivery: m.delivery === undefined ? null : m.delivery });
     _awdSetBacks = Array.isArray(m.setBacks) ? m.setBacks.filter(_awdIsObject).slice(-_AWD_SET_BACK_LIMIT) : [];
   }
   return summary;
@@ -18493,10 +18534,10 @@ function _awdBuildMethods() {
       inputSchema: one('prompts', { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, desc: { type: 'string' }, prompt: { type: 'string' } }, required: ['title', 'prompt'] } }), args: i => [i.prompts] },
     { name: 'getTeamSettings', description: 'Return the team settings object the Export menu writes: settings, saved workflows, org and user agents, prompts.', inputSchema: none(), args: () => [] },
     { name: 'getOptions', description: 'Return the current value of every key setOptions takes, as one plain JSON object. Read it before a partial setOptions or manage call.', inputSchema: none(), args: () => [] },
-    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, New Workflow, undo, redo, a team settings import, or a format change, and logged), hide sidebar parts (memory, telemetry) behind a "set by" note, and limit the format tabs. A later call merges like an object spread: only the keys it names change, a null option unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
-      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in the note where a hidden part was.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
+    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, New Workflow, undo, redo, a team settings import, or a format change, and logged), hide sidebar parts (memory, telemetry) behind a "set by" note, limit the format tabs, and hold delivery (delivery \'uncommitted\': every code Output node emits Leave Uncommitted, its Format offers Leave Uncommitted, Report and Documentation, and Default Delivery is hidden; for a host that delivers the work itself after its own checks). A later call merges like an object spread: only the keys it names change, a null option unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
+      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in the note where a hidden part was.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
       args: i => [i.release === true && Object.keys(i).length === 1 ? null : i] },
-    { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, or null when no host manages the page.', inputSchema: none(), args: () => [] },
+    { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, plus delivery while it is held, or null when no host manages the page.', inputSchema: none(), args: () => [] },
     { name: 'importTeamSettings', description: 'Import a team settings object (format awd-team-settings) with the app rules: adopts only settings still at their defaults, adds workflows, agents and prompts that are not here yet, changes nothing a user already set. Returns { adopted, workflows, agents, prompts, summary }; the adopted settings are one undo step, the added library entries persist (and a storage failure part-way leaves the entries written before it; the adopted settings roll back). Not allowed inside a batch.', inputSchema: one('settings', { type: 'object', description: 'A team settings object as getTeamSettings returns it.' }), args: i => [i.settings] },
     { name: 'exportPlan', description: 'Return the plan: every option, every source, the name, requirements and workflow context, the workflow, and a managed spec when a host holds settings. loadPlan of it gives identical output in every format.', inputSchema: none(), args: () => [] },
     { name: 'loadPlan', description: 'Restore a plan exportPlan returned: the workflow, the name, requirements and context, every source and option, then its managed spec and set-back log. Releases any current hold first. Returns the workflow summary. Not allowed inside a batch.', inputSchema: one('plan', { type: 'object', description: 'A plan as exportPlan returns it.' }), args: i => [i.plan] },

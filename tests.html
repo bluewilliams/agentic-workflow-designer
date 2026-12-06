@@ -24167,6 +24167,87 @@ describe('Agent API facade 1.3: plans, analysis, documents, imports, libraries, 
     expect(failure(() => A().addNode({ type: 'agent', config: { legacyKnob: 'kept' } }))).toContain('legacyKnob');
   }));
 
+  // A host that delivers the work itself holds delivery: every code Output node emits Leave Uncommitted.
+  const PR = { format: 'pr', branching: 'story', targetBranch: 'develop', branchPattern: '', integrationBranch: 'auto' };
+  const codeOutputs = () => win.state.nodes.filter(n => n.type === 'output' && n.config.format !== 'report' && n.config.format !== 'docs');
+  const nodesSig = () => JSON.stringify(win.state.nodes.map(n => [n.id, n.config]));
+  const setDefaultDelivery = d => { win.state.defaultDelivery = win.normalizeDelivery(d); win.renderDefaultDelivery(); };   // as the sidebar Default Delivery row sets it
+  const cleanDelivery = fn => clean(() => { try { fn(); } finally { setDefaultDelivery({ format: 'code' }); } });   // the suite reset does not clear Default Delivery
+
+  it('a delivery hold makes every preset emit, in all five formats, what it emits with its code Output nodes on Leave Uncommitted, and release gives back the original text', cleanDelivery(() => {
+    const off = [];
+    A().listPresets().forEach(p => {
+      A().loadPreset(p.id);
+      setDefaultDelivery({ format: 'code' });
+      codeOutputs().forEach(n => A().updateNode(n.id, { config: { format: 'code' } }));
+      const want = outputs();
+      A().loadPreset(p.id);
+      setDefaultDelivery(PR);
+      const first = codeOutputs()[0];
+      if (first) A().updateNode(first.id, { config: { format: 'commit' } });
+      const before = outputs(), stored = nodesSig();
+      A().manage({ host: 'example-host', delivery: 'uncommitted' });
+      if (outputs() !== want) off.push(p.id + ':held');
+      if (nodesSig() !== stored) off.push(p.id + ':stored');
+      A().manage(null);
+      if (outputs() !== before) off.push(p.id + ':released');
+    });
+    expect(off.join(' ')).toBe('');
+  }));
+
+  it('a delivery hold leaves Report and Documentation outputs exactly as they were', clean(() => {
+    ['parallel_research', 'documentation'].forEach(id => {
+      A().loadPreset(id);
+      const before = outputs();
+      A().manage({ host: 'example-host', delivery: 'uncommitted' });
+      expect(id + ':' + (outputs() === before)).toBe(id + ':true');
+      A().manage(null);
+    });
+  }));
+
+  it('a held Output node offers only Leave Uncommitted, Report and Documentation with a note naming the host, and Default Delivery hides behind a note', cleanDelivery(() => {
+    A().loadPreset('feature');
+    setDefaultDelivery(PR);
+    const out = win.state.nodes.find(n => n.type === 'output');
+    const choices = () => Array.from(win.document.querySelectorAll('#configFields .custom-select-option')).map(o => o.dataset.value);
+    win.selectNode(out.id);
+    expect(choices()).toContain('pr');
+    A().manage({ host: 'example-host', delivery: 'uncommitted' });
+    expect(choices().join(',')).toBe('code,report,docs');
+    expect(win.document.querySelector('#configFields .awd-delivery-held').textContent).toContain('set by example-host');
+    const note = win.document.querySelector('.awd-managed-note[data-part="delivery"]');
+    expect(!!note && note.textContent).toBe('Default Delivery: set by example-host.');
+    expect(el('defaultDeliveryFields').classList.contains('awd-managed-hidden')).toBe(true);
+    expect(A().managed().delivery).toBe('uncommitted');
+    A().manage({ hide: ['memory'] });   // a later call that does not name delivery keeps it
+    expect(choices().join(',')).toBe('code,report,docs');
+    A().manage({ delivery: null });
+    expect(choices()).toContain('pr');
+    expect(!!win.document.querySelector('.awd-managed-note[data-part="delivery"]')).toBe(false);
+    expect(el('defaultDeliveryFields').classList.contains('awd-managed-hidden')).toBe(false);
+    expect('delivery' in A().managed()).toBe(false);
+    win.selectNode(null, true);
+  }));
+
+  it('a delivery hold rides exportPlan and loadPlan, Explain names the host, and a bad delivery value is refused with nothing changed', cleanDelivery(() => {
+    A().loadPreset('feature');
+    setDefaultDelivery(PR);
+    A().manage({ host: 'example-host', delivery: 'uncommitted' });
+    const plan = A().exportPlan();
+    const held = outputs();
+    expect(plan.managed.delivery).toBe('uncommitted');
+    const out = win.state.nodes.find(n => n.type === 'output');
+    expect(JSON.stringify(A().explain('subagent', out.id))).toContain('delivery is set by example-host');
+    A().manage(null);
+    expect(outputs() === held).toBe(false);
+    A().loadPlan(plan);
+    expect(A().managed().delivery).toBe('uncommitted');
+    expect(outputs()).toBe(held);
+    const before = JSON.stringify(A().managed());
+    expect(failure(() => A().manage({ delivery: 'pr' }))).toContain("delivery must be 'uncommitted' or null");
+    expect(JSON.stringify(A().managed())).toBe(before);
+  }));
+
   it('pushAgents still keeps its own key set: an unknown key or effort in a pack is reported as coerced, not refused', clean(() => {
     const r = A().pushAgents({ pack: 'P', agents: [{ name: 'Loose', config: { agentType: 'coder', effort: 'galactic', extra: 1 } }] });
     expect(r.added).toBe(1);
