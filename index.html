@@ -17608,6 +17608,8 @@ function _awdApplySidebar(values) {
 // the sidebar keys the call changed. A nested step (a batch entry) pushes nothing. A call that
 // throws after a change is rolled back. The finally also repairs loadPreset, which ends with an
 // unconditional `_undoBatch = false`.
+// The outer step also holds the prompt regenerations its work asks for (a preset or a plan asks
+// for one per setting and node) and regenerates once, before it checks what changed.
 function _awdSignature() { return JSON.stringify([_snapshotState(), _awdCaptureSidebar()]); }
 function _awdStep(fn) {
   const canvas = _snapshotState();
@@ -17615,15 +17617,21 @@ function _awdStep(fn) {
   const signature = JSON.stringify([canvas, side]);
   const was = _undoBatch;
   _undoBatch = true;
+  const regenerate = was ? null : updatePrompt;
+  let asked = false;
+  if (regenerate) updatePrompt = function () { asked = true; };
   let result;
   try {
     result = fn();
   } catch (e) {
+    if (regenerate) updatePrompt = regenerate;   // the rollback regenerates as the app does
     if (_awdSignature() !== signature) _awdRollback(canvas, side);   // the flag stays raised here on purpose: nothing inside the rollback may push an undo entry
     throw e;
   } finally {
+    if (regenerate) updatePrompt = regenerate;
     _undoBatch = was;
   }
+  if (asked) updatePrompt();
   if (!was) {
     const after = [_snapshotState(), _awdCaptureSidebar()];   // one capture serves the change check and the changed-key list
     if (JSON.stringify(after) !== signature) {

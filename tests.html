@@ -24297,6 +24297,41 @@ describe('Agent API facade 1.3: plans, analysis, documents, imports, libraries, 
     expect(r.added).toBe(1);
     expect(r.coerced.map(c => c.key).sort().join(',')).toBe('agents.0.config.effort,agents.0.config.extra');
   }));
+
+  // A preset or a plan asks for one prompt regeneration per setting and node; one facade call regenerates once.
+  const countRegenerations = fn => {
+    const real = win.updatePrompt;
+    let count = 0;
+    win.updatePrompt = function () { count++; return real.apply(this, arguments); };
+    try { fn(); } finally { win.updatePrompt = real; }
+    return count;
+  };
+  const twoNodes = [{ tool: 'addNode', input: { type: 'task', label: 'Once A', x: 0, y: 900 } }, { tool: 'addNode', input: { type: 'task', label: 'Once B', x: 200, y: 900 } }];
+
+  it('loadPreset, loadPlan and a batch each regenerate the prompt once, and the prompt then shows the canvas they left', clean(() => {
+    expect(countRegenerations(() => A().loadPreset('feature'))).toBe(1);
+    const shown = el('promptOutput').innerHTML;
+    win.updatePrompt();
+    expect(el('promptOutput').innerHTML).toBe(shown);
+    const plan = A().exportPlan();
+    A().newWorkflow();
+    expect(countRegenerations(() => A().loadPlan(plan))).toBe(1);
+    expect(countRegenerations(() => A().batch(twoNodes))).toBe(1);
+    const batched = el('promptOutput').innerHTML;
+    win.updatePrompt();
+    expect(el('promptOutput').innerHTML).toBe(batched);
+  }));
+
+  it('a batch that fails after a change rolls back, and the page regenerates its prompt as before', clean(() => {
+    const real = win.updatePrompt;
+    A().loadPreset('feature');
+    const nodes = win.state.nodes.length;
+    const e = failure(() => A().batch(twoNodes.concat([{ tool: 'noSuchTool', input: {} }])));
+    expect(e.indexOf('noSuchTool') !== -1).toBe(true);
+    expect(win.state.nodes.length).toBe(nodes);
+    expect(win.updatePrompt).toBe(real);
+    expect(countRegenerations(() => A().addNode({ type: 'task', label: 'After', x: 0, y: 1100 }))).toBe(1);
+  }));
 });
 
 document.getElementById('app').addEventListener('load', function() {

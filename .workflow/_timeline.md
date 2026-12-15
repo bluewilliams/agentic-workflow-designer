@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-15 - webmcp-and-mcp-facade - one facade call regenerates the prompt once: loadPreset and loadPlan no longer regenerate it per setting and node - .workflow/webmcp-and-mcp-facade.md
 2026-12-06 - page-grid-pinning - the toolbar stays one row: its labels collapse to icons whenever its items would wrap, at any width, and come back when the row fits - .workflow/page-grid-pinning.md
 2026-12-06 - agent-api-facade-1-2 - a held page exports an Output node on Default as its unheld delivery, so the delivery hold never enters a saved plan - .workflow/agent-api-facade-1-2.md
 2026-12-06 - agent-api-facade-1-2 - manage can hold delivery: a host that delivers the work itself after its own checks keeps every code Output node at Leave Uncommitted, while the director still picks Report or Documentation - .workflow/agent-api-facade-1-2.md
