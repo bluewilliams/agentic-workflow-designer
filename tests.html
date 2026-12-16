@@ -21971,6 +21971,21 @@ describe('Agent API facade (window.awd)', () => {
     expect(win.awd.version).toBe('1');
   }));
 
+  it('should say in describe() that a step\'s prompt is its role and its notes are its Agent Context, as generate emits them', clean(() => {
+    ['addNode', 'updateNode'].forEach(m => {
+      const text = win.awd.describe().find(e => e.name === m).inputSchema.properties.config.description;
+      expect(m + ':' + text.includes('prompt (the step\'s role instructions') + text.includes('the step uses its agent type\'s role template') + text.includes('notes (the step\'s Agent Context')).toBe(m + ':truetruetrue');
+    });
+    const a = win.awd;
+    const i = a.addNode({ type: 'input', label: 'In', x: 0, y: 100, config: {} });
+    const r = a.addNode({ type: 'agent', label: 'Token Reviewer', x: 300, y: 100, config: { agentType: 'reviewer', notes: 'Check the token expiry.' } });
+    const o = a.addNode({ type: 'output', label: 'Out', x: 600, y: 100, config: {} });
+    a.connect(i.id, r.id); a.connect(r.id, o.id);
+    const out = a.generate('subagent');
+    const role = out.indexOf('Review all code changes'), ctx = out.indexOf('## Agent Context\nCheck the token expiry.');
+    expect(role > -1 && ctx > role).toBe(true);
+  }));
+
   it('should list 67 unique catalog entries whose names are the facade methods and whose input schemas are objects', clean(() => {
     const cat = win.awd.describe();
     const methods = Object.keys(win.awd).filter(k => typeof win.awd[k] === 'function').sort();

@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-16 - webmcp-and-mcp-facade - describe() says an agent node's prompt is its role and notes its Agent Context, so a host keeps the role - .workflow/webmcp-and-mcp-facade.md
 2026-12-16 - agent-api-read-only-lock - awd.lock, unlock and locked: a read-only page (API, page controls, canvas, backstop) for a host that shows a workflow that already ran - .workflow/agent-api-read-only-lock.md
 2026-12-15 - webmcp-and-mcp-facade - one facade call regenerates the prompt once: loadPreset and loadPlan no longer regenerate it per setting and node - .workflow/webmcp-and-mcp-facade.md
 2026-12-06 - page-grid-pinning - the toolbar stays one row: its labels collapse to icons whenever its items would wrap, at any width, and come back when the row fits - .workflow/page-grid-pinning.md

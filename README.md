@@ -507,6 +507,8 @@ An agent that reaches the designer's page builds and reads workflows through one
 | `unlock()` | none | `null` |
 | `locked()` | none | `{ host, reason }` while the page is read-only, else `null` |
 
+**A step's role and its context.** In an agent node's `config`, `prompt` is the step's role instructions (the Agent Prompt): leave it out and the step uses its agent type's role template, as a step dropped from the palette does. `notes` is the step's Agent Context: what this workflow needs from the step, emitted after its role instructions in every format. A host that adds or adapts a step for one task puts that task in `notes` and keeps the role; it sets `prompt` only for a role no agent type covers.
+
 The workflow summary is `{ name, slug, preset, nodes, connections, warnings }`: node and connection counts, and the Review warnings as `{ type, msg }`. Read methods return plain JSON copies, so changing a returned object never changes the canvas.
 
 Every mutating call is one undo step. The toolbar Undo and Redo, Ctrl+Z, Ctrl+Shift+Z, and `awd.undo()`/`awd.redo()` all restore a facade step fully: the canvas and the sidebar fields the call changed (name, Requirements, Workflow Context, options). A call that changes nothing, such as `connect` on an edge that already exists, takes no undo step. A `batch` runs its entries in order as a single undo step; when an entry throws, the batch stops, nothing from it stays applied, and the error names the failing index and tool.
