@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## agent-api-read-only-lock
+
+- record: .workflow/agent-api-read-only-lock.md
+- intent: `window.awd` lock, unlock and locked: a read-only page for a host that shows a workflow that must not change; editing methods refused, page edit controls refused in capture listeners (view controls marked data-awd-view), canvas selects but never edits, app edit entry points refuse as a backstop, a note names the host and reason
+- files: index.html (read-only lock block after the managed guards, _awdMethod check, data-awd-view and data-awd-edit marks, lock CSS, describe entries, not-in-batch list), tests.html (read-only lock suite; method pin 64 -> 67), README.md
+- status: current | date: 2026-12-16 | related: .workflow/agent-api-facade-1-3.md (extends)
+
 ## agent-api-facade-1-3
 
 - record: .workflow/agent-api-facade-1-3.md

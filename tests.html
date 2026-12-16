@@ -21917,9 +21917,11 @@ describe('Eval: agent API facade and WebMCP registration (pre-registered eval)',
 describe('Agent API facade (window.awd)', () => {
   const FORMATS = { prompt: 'genWorkflow', subagent: 'genSubAgents', teams: 'genAgentTeams', sdk: 'genAgentSDK', claude: 'genClaudePrompt' };
   const READS = ['listPresets', 'getWorkflow', 'listNodes', 'listConnections', 'generate', 'explain', 'validate', 'describe', 'catalog', 'listAgents', 'listPrompts', 'getTeamSettings', 'getOptions', 'managed',   // 1.1 added catalog to getTeamSettings, 1.2 getOptions and managed
-    'exportPlan', 'advise', 'runPlan', 'explainReport', 'handoffBundle', 'openSpecSchema', 'exportWorkflow', 'tuningPrompt', 'estimateTokens', 'scanSecrets', 'listPromptLibrary', 'acceptanceCriteria'];   // 1.3 reads
+    'exportPlan', 'advise', 'runPlan', 'explainReport', 'handoffBundle', 'openSpecSchema', 'exportWorkflow', 'tuningPrompt', 'estimateTokens', 'scanSecrets', 'listPromptLibrary', 'acceptanceCriteria',   // 1.3 reads
+    'locked'];   // the read-only lock's read-back
   const MUTATORS = ['newWorkflow', 'loadPreset', 'setWorkflow', 'addNode', 'updateNode', 'deleteNode', 'connect', 'disconnect', 'addEval', 'removeEval', 'attachVerifier', 'attachSkeptic', 'detachLoop', 'setRequirements', 'setContext', 'setName', 'setOptions', 'undo', 'redo', 'autoWorkflow', 'setSources', 'pushAgents', 'pushPrompts', 'importTeamSettings', 'manage',   // 1.1 added autoWorkflow to importTeamSettings, 1.2 added manage
-    'loadPlan', 'importWorkflow', 'ingestRunReports', 'renderLibraryPrompt', 'addAgentFromLibrary', 'refinePrompt', 'planPrompt', 'addBranch', 'setResearchMode', 'setRouteBack', 'autoLayout', 'feedMonitor'];   // 1.3: mutators, and methods that need real arguments
+    'loadPlan', 'importWorkflow', 'ingestRunReports', 'renderLibraryPrompt', 'addAgentFromLibrary', 'refinePrompt', 'planPrompt', 'addBranch', 'setResearchMode', 'setRouteBack', 'autoLayout', 'feedMonitor',   // 1.3: mutators, and methods that need real arguments
+    'lock', 'unlock'];   // the read-only lock
   const SUMMARY_KEYS = 'connections,name,nodes,preset,slug,warnings';
   const NODE_KEYS = 'config,id,label,type,x,y';
   const CONN_KEYS = 'from,fromPort,id,label,to';
@@ -21969,10 +21971,10 @@ describe('Agent API facade (window.awd)', () => {
     expect(win.awd.version).toBe('1');
   }));
 
-  it('should list 64 unique catalog entries whose names are the facade methods and whose input schemas are objects', clean(() => {
+  it('should list 67 unique catalog entries whose names are the facade methods and whose input schemas are objects', clean(() => {
     const cat = win.awd.describe();
     const methods = Object.keys(win.awd).filter(k => typeof win.awd[k] === 'function').sort();
-    expect(cat.length).toBe(64);
+    expect(cat.length).toBe(67);
     expect(cat.map(e => e.name).sort().join(',')).toBe(methods.join(','));
     expect(methods.join(',')).toBe(READS.concat(MUTATORS, ['batch']).sort().join(','));
     cat.forEach(e => {
@@ -24331,6 +24333,137 @@ describe('Agent API facade 1.3: plans, analysis, documents, imports, libraries, 
     expect(win.state.nodes.length).toBe(nodes);
     expect(win.updatePrompt).toBe(real);
     expect(countRegenerations(() => A().addNode({ type: 'task', label: 'After', x: 0, y: 1100 }))).toBe(1);
+  }));
+});
+
+describe('Agent API: a read-only lock for a host that shows a workflow that must not change', () => {
+  const A = () => win.awd;
+  const el = id => win.document.getElementById(id);
+  const failure = fn => { try { fn(); } catch (e) { return e.message; } return ''; };
+  const SPEC = { host: 'example-host', reason: 'approved run' };
+  const REFUSED = 'the page is read-only (approved run, set by example-host); the host can unlock it';
+  // The plan without its view state: what a lock must keep exactly as it was.
+  const planKey = () => { const p = A().exportPlan(); (p.workflow.canvas || {}).pan = null; (p.workflow.canvas || {}).zoom = null; delete p.workflow.savedAt; return JSON.stringify(p); };
+  const mouse = (node, type, extra) => node.dispatchEvent(new win.MouseEvent(type, Object.assign({ bubbles: true, cancelable: true, view: win, button: 0, clientX: 400, clientY: 300 }, extra || {})));
+  const key = (node, k, extra) => node.dispatchEvent(new win.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+  const typed = node => { const e = new win.InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: 'x' }); node.dispatchEvent(e); return e.defaultPrevented; };
+  function tidy() {
+    A().unlock();
+    win.__autoConfirm = true; win.confirm = () => true;
+    resetState(); win.render();
+    win.clearUndo(); win.cancelPendingSaves();
+    ['awd_prefs', 'awd_autosave'].forEach(k => win.localStorage.removeItem(k));
+  }
+  // The harness skips afterEach when a test throws, so every test also tidies in a finally.
+  const clean = fn => async () => { tidy(); try { await fn(); } finally { tidy(); } };
+  const lockedFeature = () => { A().loadPreset('feature'); A().setRequirements('Add a CSV export to the report page.'); A().setName('locked-run'); win.clearUndo(); A().lock(SPEC); };
+
+  it('lock makes the page read-only with a note naming the host and the reason, without an undo step or a change to the plan; unlock ends it', clean(() => {
+    A().loadPreset('feature'); win.clearUndo();
+    const before = planKey();
+    const r = A().lock({ host: '  example-host ', reason: ' approved run ' });
+    expect(JSON.stringify(r)).toBe(JSON.stringify(SPEC));
+    expect(JSON.stringify(A().locked())).toBe(JSON.stringify(SPEC));
+    expect(win.document.body.classList.contains('awd-locked')).toBe(true);
+    const notes = [...win.document.querySelectorAll('.awd-lock-note')];
+    expect(notes.length + '|' + notes[0].textContent).toBe('1|Read-only: approved run (set by example-host).');
+    expect(planKey() === before && win.undoDepth() === 0 && !('lock' in A().exportPlan())).toBe(true);
+    A().lock({ host: 'example-host', reason: 'second reason' });
+    expect(win.document.querySelectorAll('.awd-lock-note').length + '|' + A().locked().reason).toBe('1|second reason');
+    expect(A().unlock()).toBe(null);
+    expect(A().locked()).toBe(null);
+    expect(win.document.body.classList.contains('awd-locked') + '|' + win.document.querySelectorAll('.awd-lock-note').length).toBe('false|0');
+  }));
+
+  it('lock refuses a bad spec with an awd: lock error and leaves the page unlocked', clean(() => {
+    [['example-host', 'expects { host, reason }'], [{ host: 'h' }, 'reason must be'], [{ reason: 'r' }, 'host must be'], [{ host: ' ', reason: 'r' }, 'host must be'],
+      [{ host: 'h'.repeat(61), reason: 'r' }, 'host must be'], [{ host: 'h', reason: '  ' }, 'reason must be'], [{ host: 'h', reason: 'two\nlines' }, 'reason must be'],
+      [{ host: 'h', reason: 'r'.repeat(201) }, 'reason must be'], [{ host: 'h', reason: 'r', until: 'later' }, 'unknown key "until"']].forEach(([spec, needle]) => {
+      const msg = failure(() => A().lock(spec));
+      expect(needle + ':' + (msg.indexOf('awd: lock:') === 0 && msg.includes(needle))).toBe(needle + ':true');
+    });
+    expect(A().locked() === null && !win.document.body.classList.contains('awd-locked')).toBe(true);
+  }));
+
+  it('every facade method that edits fails with an error naming the host and changes nothing; the reads, the libraries, and the lock itself still work', clean(() => {
+    lockedFeature();
+    const before = planKey();
+    const live = ['version', 'listPresets', 'getWorkflow', 'listNodes', 'listConnections', 'generate', 'explain', 'validate', 'describe', 'catalog', 'listAgents', 'listPrompts', 'pushAgents', 'pushPrompts',
+      'getTeamSettings', 'getOptions', 'managed', 'exportPlan', 'advise', 'runPlan', 'explainReport', 'handoffBundle', 'openSpecSchema', 'exportWorkflow', 'tuningPrompt', 'ingestRunReports', 'estimateTokens',
+      'scanSecrets', 'listPromptLibrary', 'renderLibraryPrompt', 'refinePrompt', 'planPrompt', 'acceptanceCriteria', 'feedMonitor', 'lock', 'unlock', 'locked'];
+    const edits = A().describe().map(e => e.name).filter(n => live.indexOf(n) === -1);
+    expect(edits.length + '|' + edits.includes('batch')).toBe('31|true');
+    edits.forEach(n => expect(n + ':' + failure(() => A()[n]())).toBe(n + ':awd: ' + n + ': ' + REFUSED));
+    ['listNodes', 'getOptions', 'validate', 'advise', 'locked'].forEach(n => expect(n + ':' + failure(() => A()[n]())).toBe(n + ':'));
+    expect(A().generate('subagent').length > 0 && A().explain('subagent').length > 0 && typeof A().refinePrompt() === 'string').toBe(true);
+    expect(planKey() === before && win.undoDepth() === 0).toBe(true);
+  }));
+
+  it('a read never names a locked workflow: the Refine and Plan prompts leave an empty name empty', clean(() => {
+    A().loadPreset('feature'); A().setRequirements('Add a CSV export to the report page.'); A().setName(''); win.clearUndo(); A().lock(SPEC);
+    A().refinePrompt(); A().planPrompt();
+    expect(el('workflowName').value).toBe('');
+  }));
+
+  it('the sidebar, the format tabs, and the edit buttons refuse every edit; a text field stays readable and a view control still works', clean(() => {
+    lockedFeature();
+    const before = planKey();
+    const story = el('storyInput').value;
+    const format = win.state.exportFormat;
+    expect(typed(el('storyInput')) + '|' + typed(el('workflowName'))).toBe('true|true');
+    mouse(el('approvePlanToggle'), 'click');
+    mouse(win.document.querySelector('.preset-item[data-preset="bugfix"]'), 'click');
+    mouse(win.document.querySelector('.format-tab[data-format="sdk"]'), 'click');
+    mouse(win.document.querySelector('button[aria-label="Auto Layout"]'), 'click');
+    mouse(el('modeConnect'), 'click');
+    key(el('approvePlanToggle'), ' ');
+    expect(el('storyInput').value + '|' + el('approvePlanToggle').checked + '|' + win.state.exportFormat + '|' + win.state.mode).toBe(story + '|false|' + format + '|select');
+    expect(planKey() === before && win.undoDepth() === 0).toBe(true);
+    // A text field takes a click (the caret, selection, copy), and Tab moves on from a control.
+    expect(mouse(el('storyInput'), 'mousedown') + '|' + key(el('approvePlanToggle'), 'Tab')).toBe('true|true');
+    // View controls stay live: folding the sections, and the export menu.
+    mouse(win.document.querySelector('button[onclick="collapseAllSections()"]'), 'click');
+    expect(win.sectionEl('requirements').classList.contains('collapsed')).toBe(true);
+    mouse(win.document.querySelector('button[onclick="expandAllSections()"]'), 'click');
+    mouse(el('exportMenuBtn'), 'click');
+    expect(el('exportMenu').style.display !== 'none').toBe(true);
+    win.closeExportMenu();
+  }));
+
+  it('the canvas selects a node to inspect it but never drags, connects, deletes, or opens the context menu', clean(() => {
+    lockedFeature();
+    const before = planKey();
+    const nodeEl = () => win.document.querySelector('.node-group[data-id="' + win.state.nodes[1].id + '"]');
+    mouse(nodeEl(), 'mousedown');
+    expect(win.state.selectedId).toBe(win.state.nodes[1].id);
+    mouse(win.document, 'mousemove', { clientX: 520, clientY: 380 });
+    mouse(win.document, 'mouseup', { clientX: 520, clientY: 380 });
+    const port = nodeEl().querySelector('.port');
+    if (port) mouse(port, 'mousedown');
+    mouse(nodeEl(), 'mousedown', { button: 2 });
+    key(win.document.body, 'Delete');
+    key(win.document.body, 'z', { ctrlKey: true });
+    expect(planKey() === before && win.state.connectFrom === null && !el('contextMenu').classList.contains('show')).toBe(true);
+  }));
+
+  it('the app\'s own edit entry points refuse while locked, whoever calls them', clean(() => {
+    lockedFeature();
+    win.selectNode(win.state.nodes[1].id);
+    const before = planKey();
+    const format = win.state.exportFormat;
+    win.loadPreset('bugfix', true); win.clearCanvas(true); win.setExportFormat('sdk'); win.undo(); win.redo();
+    win.deleteSelected(); win.duplicateNode(); win.duplicateWorkflow(); win.autoLayout(); win.addNode('agent');
+    win.setMode('connect');
+    expect(planKey() === before && win.state.mode === 'select' && win.state.exportFormat === format).toBe(true);
+  }));
+
+  it('after unlock the page edits again, through the facade and the page', clean(() => {
+    lockedFeature();
+    A().unlock();
+    A().setOptions({ approvePlan: true });
+    mouse(win.document.querySelector('.format-tab[data-format="sdk"]'), 'click');
+    expect(win.state.approvePlan + '|' + win.state.exportFormat).toBe('true|sdk');
+    expect(typed(el('storyInput'))).toBe(false);
   }));
 });
 
