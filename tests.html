@@ -24434,6 +24434,10 @@ describe('Agent API: a read-only lock for a host that shows a workflow that must
     lockedFeature();
     const before = planKey();
     const nodeEl = () => win.document.querySelector('.node-group[data-id="' + win.state.nodes[1].id + '"]');
+    // A browser sends pointerdown before mousedown; cancelling it would stop the mousedown that selects the node.
+    const press = new win.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    nodeEl().dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
     mouse(nodeEl(), 'mousedown');
     expect(win.state.selectedId).toBe(win.state.nodes[1].id);
     mouse(win.document, 'mousemove', { clientX: 520, clientY: 380 });

@@ -25,9 +25,11 @@ A host that reopens a run must show the workflow the run was approved with. Befo
 ## Verify
 
 - `./run-tests.sh`: 2363 -> 2371 (new suite "Agent API: a read-only lock ..."): lock and unlock with the note, no undo step, plan unchanged, not exported; nine bad specs refused; all 31 editing methods refused with the plan unchanged and the reads live; a read never names a locked workflow; sidebar, format tabs and edit buttons refuse while a text field stays readable and Collapse All and the export menu work; the canvas selects but never drags, connects, deletes, or opens the menu; every backstop entry point refuses; unlock edits again. Method pin 64 -> 67, `locked` among the reads and `lock`, `unlock` among the mutators.
+- Hands-on in Chrome (a host page): a drag, a checkbox click, typing in Requirements, a format tab click, and Cmd+Z changed nothing; a click selects the step; a run that is not locked edits normally.
 - Each guard proven: with the capture listeners disabled 2 tests fail; with the backstop disabled 1 test fails.
 - Content lint clean; no em or en dashes.
 
 ## History
 
+- 2026-12-16: a hands-on check in Chrome found that a real click on a step did not select it on a locked page: the listeners also cancelled pointerdown, and a cancelled pointerdown stops the browser from sending the mousedown that selects. The app listens to mouse events only, so pointerdown is no longer listened to; the canvas test now sends a cancelable pointerdown first and checks it is not cancelled.
 - 2026-12-16: created (by direct session). Test fixes before landing: the edit count is 31 (`version` is not a described method), the Refine prompt needs requirements, the default format after a reset is the Workflow tab, and the harness has no `not` matcher. The first selector text raised the E62 menu item count; rewritten without quotes.

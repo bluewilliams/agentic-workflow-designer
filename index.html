@@ -18364,10 +18364,12 @@ function _awdLockCanvas(e) {
   if (e.target.closest('.port') || e.target.closest('.connection')) { _awdLockStop(e); return true; }
   return false;
 }
-['mousedown', 'pointerdown', 'click', 'dblclick', 'auxclick', 'change', 'drop', 'dragover', 'paste', 'cut', 'beforeinput', 'keydown'].forEach(type => {
+// No pointerdown: the app listens to mouse events only, and a cancelled pointerdown would stop the browser from sending the
+// mousedown that selects a node.
+['mousedown', 'click', 'dblclick', 'auxclick', 'change', 'drop', 'dragover', 'paste', 'cut', 'beforeinput', 'keydown'].forEach(type => {
   document.addEventListener(type, e => {
     if (!_awdLock) return;
-    if (['mousedown', 'pointerdown', 'click', 'dblclick', 'auxclick'].indexOf(type) !== -1 && _awdLockCanvas(e)) return;
+    if (['mousedown', 'click', 'dblclick', 'auxclick'].indexOf(type) !== -1 && _awdLockCanvas(e)) return;
     // Typing into the expand-to-modal editor reaches its source field, so it is refused too.
     const expand = e.target && e.target.id === 'textExpandArea';
     const control = expand ? e.target : _awdLockControl(e.target);
