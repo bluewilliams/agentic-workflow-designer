@@ -18153,6 +18153,15 @@ function _awdCheckManagedKeys(values) {
     _awdFail('setOptions', 'exportFormat ' + _awdShow(values.exportFormat) + ' is not offered while ' + _awdManaged.host + ' manages the page (one of ' + _awdManaged.formats.join(', ') + ')');
   }
 }
+// The fields of a managed spec, checked before anything is applied: every key a holdable field, every value its text or null.
+function _awdCheckFields(method, fields) {
+  const fail = text => _awdFail(method, text);
+  if (!_awdIsObject(fields)) fail('fields must be an object of field names and the text to hold, got ' + _awdShow(fields));
+  Object.keys(fields).forEach(k => {
+    if (!Object.prototype.hasOwnProperty.call(_AWD_MANAGED_FIELDS, k)) fail('unknown field ' + _awdShow(k) + ' (one of ' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + ')');
+    if (fields[k] !== null && typeof fields[k] !== 'string') fail('fields.' + k + ' must be a string, or null to unlock it, got ' + _awdShow(fields[k]));
+  });
+}
 // A text setter may not move a held field: the held text passes, any other text fails.
 function _awdCheckManagedField(method, id, text) {
   if (!_awdManaged) return;
@@ -18183,7 +18192,7 @@ function _awdManage(spec) {
   // Output node is held at Leave Uncommitted (see outCfg). null releases it; absent keeps it.
   if (spec.delivery !== undefined && spec.delivery !== null && spec.delivery !== 'uncommitted') fail("delivery must be 'uncommitted' or null, got " + _awdShow(spec.delivery));
   if (spec.host !== undefined && (typeof spec.host !== 'string' || !spec.host.trim() || spec.host.length > 60)) fail('host must be a non-empty name of at most 60 characters, got ' + _awdShow(spec.host));
-  if (!_awdManaged && spec.host === undefined) fail('the first call must name the host (shown in the note where a hidden part was)');
+  if (!_awdManaged && spec.host === undefined) fail('the first call must name the host (shown in each "set by" note)');
   const options = spec.options === undefined ? {} : _awdCheckOptions('manage', spec.options, true);
   let hide = _awdManaged ? _awdManaged.hide : [];
   if (spec.hide !== undefined) {
@@ -18199,12 +18208,8 @@ function _awdManage(spec) {
   }
   const fields = Object.assign({}, _awdManaged ? _awdManaged.fields : {});
   if (spec.fields !== undefined) {
-    if (!_awdIsObject(spec.fields)) fail('fields must be an object of field names and the text to hold, got ' + _awdShow(spec.fields));
-    Object.keys(spec.fields).forEach(k => {
-      if (!Object.prototype.hasOwnProperty.call(_AWD_MANAGED_FIELDS, k)) fail('unknown field ' + _awdShow(k) + ' (one of ' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + ')');
-      if (spec.fields[k] !== null && typeof spec.fields[k] !== 'string') fail('fields.' + k + ' must be a string, or null to unlock it, got ' + _awdShow(spec.fields[k]));
-      if (spec.fields[k] === null) delete fields[k]; else fields[k] = spec.fields[k];
-    });
+    _awdCheckFields('manage', spec.fields);
+    Object.keys(spec.fields).forEach(k => { if (spec.fields[k] === null) delete fields[k]; else fields[k] = spec.fields[k]; });
   }
   const merged = Object.assign({}, _awdManaged ? _awdManaged.options : {});
   Object.keys(options).forEach(k => { if (options[k] === null) delete merged[k]; else merged[k] = options[k]; });
@@ -18503,25 +18508,25 @@ function _awdLoadPlan(plan) {
   const options = _awdCheckOptions('loadPlan', plan.options, false);
   const sources = _awdCheckSources('loadPlan', plan.sources);
   if (plan.managed !== undefined && plan.managed !== null && !_awdIsObject(plan.managed)) fail('managed must be an object as managed() returns it, or null');
+  if (plan.managed && plan.managed.fields !== undefined) _awdCheckFields('loadPlan', plan.managed.fields);   // a plan with fields this page cannot hold is refused before the page changes
   const memoryAfter = options.memoryEnabled !== undefined ? options.memoryEnabled : state.memoryEnabled;
   if (options.durableRecord === true && !memoryAfter) fail('durableRecord true needs memoryEnabled true (the record is a superset of memory)');
   if (options.openSpecArtifacts === true && !(options.durableRecord !== undefined ? options.durableRecord : state.durableRecord)) fail('openSpecArtifacts true needs durableRecord true (the OpenSpec artifacts ride the record)');
   _awdManage(null);   // the plan's own spec, if any, is applied after its values
   const copy = _awdCopy(plan);
-  const summary = _awdStep(() => {
+  _awdStep(() => {
     if (!deserializeWorkflow(copy.workflow, { context: 'none' })) fail('the workflow was rejected');
     _awdApplySidebar(Object.assign({}, sources, options));
     _awdType('workflowName', copy.name);
     _awdType('storyInput', copy.requirements);
     _awdType('planInput', copy.context);
-    return _awdSummary();
   });
   if (copy.managed) {
     const m = copy.managed;
     _awdManage({ host: m.host, options: m.options || {}, fields: m.fields || {}, hide: m.hide || [], formats: m.formats === undefined ? null : m.formats, delivery: m.delivery === undefined ? null : m.delivery });
     _awdSetBacks = Array.isArray(m.setBacks) ? m.setBacks.filter(_awdIsObject).slice(-_AWD_SET_BACK_LIMIT) : [];
   }
-  return summary;
+  return _awdSummary();   // after the managed spec: a held field carries its own text
 }
 
 // Analysis: the advisor, the per-step Explain, the run order.
@@ -18772,7 +18777,7 @@ function _awdBuildMethods() {
     { name: 'getTeamSettings', description: 'Return the team settings object the Export menu writes: settings, saved workflows, org and user agents, prompts.', inputSchema: none(), args: () => [] },
     { name: 'getOptions', description: 'Return the current value of every key setOptions takes, as one plain JSON object. Read it before a partial setOptions or manage call.', inputSchema: none(), args: () => [] },
     { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, a clone, New Workflow, undo, redo, a team settings import, or a format change, and logged), hold text fields at fixed text (fields: the field stays visible and read-only with a "set by" note under it, a setter with other text fails, and it is set back and logged like an option), hide sidebar parts (memory, telemetry) behind a "set by" note, limit the format tabs, and hold delivery (delivery \'uncommitted\': every code Output node emits Leave Uncommitted, its Format offers Leave Uncommitted, Report and Documentation, and Default Delivery is hidden; for a host that delivers the work itself after its own checks). A later call merges like an object spread: only the keys it names change, a null option or field unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
-      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in the note where a hidden part was.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, fields: { type: 'object', description: 'Text fields to hold read-only, each at the given text (' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + '); null unlocks one.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
+      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in each "set by" note.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, fields: { type: 'object', description: 'Text fields to hold read-only, each at the given text (' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + '); null unlocks one.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
       args: i => [i.release === true && Object.keys(i).length === 1 ? null : i] },
     { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, plus delivery and fields while each is held, or null when no host manages the page.', inputSchema: none(), args: () => [] },
     { name: 'lock', description: 'Make the page read-only for a host that shows a workflow that must not change: every method that edits fails with an awd: error naming the host, the reads still work, and the page refuses every edit control while the canvas still pans, zooms, and selects. A note shows the reason. Not an undo step, not persisted, not carried by exportPlan. Returns { host, reason }.',

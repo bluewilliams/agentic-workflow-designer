@@ -10,7 +10,7 @@ Context: direct session, director-requested, so a host that keys its own state o
 - Set back and show: a workflow load, a clone, New Workflow, undo or redo that moves a held field is set back at once and logged in `managed().setBacks` as `{ key, from, to, reason }`, in the same log as the options. `duplicateWorkflow` is now a guarded entry point (reason "workflow clone"): it renames the workflow after its own load.
 - Merge and release: a later `manage` call that names no field keeps the held ones; `fields: { name: null }` unlocks one; `manage(null)` releases all. The text stays as it is.
 - The held text is what the input keeps (a one-line input drops a line break); the reply reports the difference as `coerced` with the key `fields.<name>`.
-- `managed()` and a plan's `managed` have the `fields` key only while a field is held, the same rule as `delivery`, so a host that holds none sees the earlier shape. `exportPlan` and `loadPlan` carry it.
+- `managed()` and a plan's `managed` have the `fields` key only while a field is held, the same rule as `delivery`, so a host that holds none sees the earlier shape. `exportPlan` and `loadPlan` carry it. `loadPlan` checks a plan's `fields` before it changes the page (a field this page cannot hold is refused with nothing changed) and returns the summary of the page it leaves, so the held text when the plan's own name differs.
 - `ensureWorkflowName` does nothing while the name is held, so the Refine and Plan prompts never put a generated name in a field a host holds empty.
 
 ## Why and scope
@@ -22,14 +22,16 @@ A host that runs the workflow reads the memory folder and the record by the work
 - A key of `manage`, not a new method: a held field is one more thing a host manages, and it shares the merge rule, the set-back log, the release, and the plan.
 - `fields` is a map, as `options` is, so a host holds one field or several in one call; a table names the holdable fields, so a new one is a table entry plus the guards its own writers need.
 - `readOnly` on the input, not capture listeners: the browser already refuses typing, paste, cut and drop on a read-only input, and assistive technology reads the state.
-- The set-back reuses `_awdEnforce` and the guarded entry points, after the options, so one action logs its option and field set-backs together with one reason.
+- The set-back reuses `_awdEnforce` and the guarded entry points, after the options, so one action logs its option and field set-backs together with one reason. A field's set-back key is its bare name, as an option's is, so a holdable field must never take the name of a `setOptions` key.
+- Known and accepted: Clone on a page that holds the name still reports "cloned as X (copy)" and then keeps the held name, so the next Save writes the original entry. A host that holds the name owns the name; Clone has no use there.
 
 ## Verify
 
-- `./run-tests.sh`: 2372 -> 2381 (new suite "Agent API: text fields a host holds (manage fields)"): the held name on the page, in `managed()`, the plan and the generated prompt, with no undo step; the earlier shape when no field is held; `setName` refused alone and in a batch; set back and logged after a workflow load, a clone, undo and New Workflow; unlock and release; four bad specs refused with nothing changed; the coerced report; `loadPlan` with and without fields; an empty held name stays empty.
+- `./run-tests.sh`: 2372 -> 2383 (new suite "Agent API: text fields a host holds (manage fields)"): the held name on the page, in `managed()`, the plan and the generated prompt, with no undo step; the earlier shape when no field is held; `setName` refused alone and in a batch; set back and logged after a workflow load, a clone, undo, redo and New Workflow; unlock and release; four bad specs refused with nothing changed; the coerced report; `loadPlan` with and without fields, with a plan name that differs from the held text, and with three sets of fields it must refuse with the page unchanged; an empty held name stays empty.
 - Each guard proven: with the guard removed, a test of the suite fails (the setter check, the clone guard, the field set-back, the empty-name guard, read-only on hold, read-only off on release, the plan's fields, the held text taken from the input).
 - Content lint clean; no em or en dashes.
 
 ## History
 
+- 2026-12-16: an independent review found that `loadPlan` checked a plan's fields only after it had released the hold and replaced the page, and returned a summary taken before the held text was typed. The fields are now checked first (`_awdCheckFields`, shared with `manage`) and the summary is taken last. Redo joined the set-back test. 2381 -> 2383.
 - 2026-12-16: created (by direct session).

@@ -24532,7 +24532,7 @@ describe('Agent API: text fields a host holds (manage fields)', () => {
     expect(A().managed().setBacks.length).toBe(0);
   }));
 
-  it('a held name moved by a workflow load, a clone, New Workflow, or undo is set back and logged with the reason', clean(() => {
+  it('a held name moved by a workflow load, a clone, New Workflow, undo, or redo is set back and logged with the reason', clean(() => {
     A().loadPreset('feature'); A().setName('draft'); A().setName('later'); A().manage({ host: 'example-host', fields: { name: 'later' } });
     const wf = A().getWorkflow(); wf.name = 'loaded';
     A().setWorkflow(wf);
@@ -24543,6 +24543,10 @@ describe('Agent API: text fields a host holds (manage fields)', () => {
     A().manage({ fields: { name: null } }); A().setName('typed'); A().manage({ fields: { name: 'typed' } });
     A().undo();   // back to the name before setName
     expect(el('workflowName').value + '|' + last()).toBe('typed|{"key":"name","from":"later","to":"typed","reason":"undo"}');
+    A().manage({ fields: { name: 'later' } });
+    A().redo();   // forward to the name setName gave
+    expect(el('workflowName').value + '|' + last()).toBe('later|{"key":"name","from":"typed","to":"later","reason":"redo"}');
+    A().manage({ fields: { name: 'typed' } });
     win.clearCanvas();
     expect(el('workflowName').value + '|' + last()).toBe('typed|{"key":"name","from":"","to":"typed","reason":"new workflow"}');
     expect(win.getMemoryPath()).toBe('~/.claude/workflow-memory/typed/');
@@ -24585,6 +24589,25 @@ describe('Agent API: text fields a host holds (manage fields)', () => {
     delete held.managed.fields;
     A().loadPlan(held);
     expect(el('workflowName').readOnly + '|' + (A().managed().fields === undefined)).toBe('false|true');
+  }));
+
+  it('loadPlan returns the summary of the page it leaves: the held text when the plan names the workflow otherwise', clean(() => {
+    heldFeature();
+    const plan = A().exportPlan(); plan.name = 'stale-name';
+    const r = A().loadPlan(plan);
+    expect(r.name + '|' + r.slug + '|' + el('workflowName').value).toBe('run-7|run-7|run-7');
+  }));
+
+  it('loadPlan refuses a plan whose fields this page cannot hold, before the page changes', clean(() => {
+    heldFeature();
+    const good = A().exportPlan();
+    A().manage(null); A().newWorkflow(); A().setName('mine');
+    [[{ title: 'x' }, 'unknown field "title"'], [{ name: 7 }, 'fields.name must be a string'], [['name'], 'fields must be an object']].forEach(([fields, needle]) => {
+      const bad = JSON.parse(JSON.stringify(good)); bad.managed.fields = fields;
+      const msg = failure(() => A().loadPlan(bad));
+      expect(needle + ':' + (msg.indexOf('awd: loadPlan:') === 0 && msg.includes(needle))).toBe(needle + ':true');
+    });
+    expect(el('workflowName').value + '|' + win.state.nodes.length + '|' + A().managed()).toBe('mine|0|null');
   }));
 
   it('a read never names a workflow whose held name is empty: the Refine and Plan prompts leave it empty', clean(() => {
