@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## memory-home
+
+- record: .workflow/memory-home.md
+- intent: workflow memory lives at {memory home}/workflow-memory/{slug}/, default ~/.awd (outside ~/.claude, which Claude Code guards); a Memory Home field, a saved preference, a team setting, and the memoryHome agent API option, which a host can hold with manage
+- files: index.html (MEMORY_HOME_DEFAULT, memoryHomeClean, memoryHomeValid, memoryHomeValue, getMemoryPath, onMemoryHomeInput, syncMemoryHomeUI, updateMemoryPath, the memoryHome field, prefs, team settings, _AWD_STATE_KEYS, _awdApplySidebar, _AWD_TEXT_OPTIONS, _AWD_OPTION_KEYS, _awdCheckOptions, the setOptions schema), tests.html (suite "Memory home: where workflow memory lives", goldens), README.md, TECHNICAL.md
+- status: current | date: 2026-12-17 | related: .workflow/agent-api-facade-1-2.md (one more option), .workflow/live-run-monitor.md (the pick-once folder follows the home)
+
 ## agent-api-hide-any-section
 
 - record: .workflow/agent-api-hide-any-section.md

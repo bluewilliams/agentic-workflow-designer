@@ -355,7 +355,7 @@ A compact structured notation for agent memory and inter-agent communication:
 | **Entry format** | `## @name \| ISO-ts \| status-emoji` then `d:` `f:` `→` `←` `!:` `💡:` lines |
 
 ### Memory Files
-Two file types stored at `~/.claude/workflow-memory/{workflow-slug}/`:
+Two file types stored at `{memoryHome}/workflow-memory/{workflow-slug}/` (`memoryHome` defaults to `~/.awd`; `getMemoryPath()` is the one place that builds the path, and `memoryHomeValue()` falls back to the default for a home that is not a home or absolute path):
 
 | File | Access | Purpose |
 |------|--------|---------|
@@ -381,7 +381,7 @@ The Memory Protocol has two levels, modeled as a strict superset ladder rather t
 
 | Level | State | Output | Audience | Lifespan | Home |
 |-------|-------|--------|----------|----------|------|
-| Workflow Memory | `memoryEnabled` | TOON `shared.md` + `@{slug}.md` | Agents | Ephemeral, one run | `~/.claude/workflow-memory/` |
+| Workflow Memory | `memoryEnabled` | TOON `shared.md` + `@{slug}.md` | Agents | Ephemeral, one run | `{memoryHome}/workflow-memory/` (default `~/.awd`) |
 | Durable Record | `memoryEnabled` + `durableRecord` | One human-readable doc | Humans + audit + future agents | Durable, versioned | In-repo (or work-item) |
 
 `durableRecord` is a superset of `memoryEnabled`: it cannot be on without memory (a committable record of a run requires the run to have survived). The UI enforces this - the **Keep a durable record** checkbox is nested under the memory toggle, and turning memory off via `toggleMemory()` / `setMemoryEnabled(false)` calls `clearDurableRecord()`. Deserialization and prefs restore both coerce `durableRecord` to false when `memoryEnabled` is false.

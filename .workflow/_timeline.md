@@ -2,6 +2,7 @@
 
 Newest first. One line per change: date - capability-slug - one-line intent - record link. A recency lens over the same records the `_index.md` breadcrumb groups by capability; together they form the three-tier lookup (timeline -> index -> record). Never hand-pruned.
 
+2026-12-17 - memory-home - workflow memory moves to {memory home}/workflow-memory/ (default ~/.awd, out of ~/.claude), set by a field, a team setting, or the memoryHome agent API option - .workflow/memory-home.md
 2026-12-17 - agent-api-held-fields - a muted fill for a held field was tried and taken back; the look is as first shipped - .workflow/agent-api-held-fields.md
 2026-12-16 - agent-api-hide-any-section - manage({ hide }) takes every sidebar section by its id and the New Workflow button, for a host that shows its own job on the page - .workflow/agent-api-hide-any-section.md
 2026-12-16 - agent-api-held-fields - manage({ fields }) holds the workflow name visible and read-only, set back and logged like a held option, for a host that keys its state on the name - .workflow/agent-api-held-fields.md
