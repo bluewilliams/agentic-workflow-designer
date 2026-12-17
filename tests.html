@@ -24511,6 +24511,8 @@ describe('Agent API: text fields a host holds (manage fields)', () => {
     expect(el('workflowName').value + '|' + el('workflowName').readOnly + '|' + el('workflowName').classList.contains('awd-managed-field')).toBe('run-7|true|true');
     expect(note()).toBe('Workflow name: set by example-host.');
     expect(el('workflowName').nextElementSibling.dataset.field).toBe('name');
+    // It looks held too: another fill than the Requirements field, which still takes text.
+    expect(win.getComputedStyle(el('workflowName')).backgroundColor === win.getComputedStyle(el('storyInput')).backgroundColor).toBe(false);
     expect(win.getComputedStyle(el('workflowName')).display === 'none').toBe(false);
     expect(A().exportPlan().name + '|' + JSON.stringify(A().exportPlan().managed.fields)).toBe('run-7|{"name":"run-7"}');
     expect(A().generate('subagent').includes('workflow-memory/run-7/')).toBe(true);

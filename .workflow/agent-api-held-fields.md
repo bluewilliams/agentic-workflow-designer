@@ -5,7 +5,7 @@ Context: direct session, director-requested, so a host that keys its own state o
 ## Current behavior
 
 - `manage(spec)` takes one more key, `fields`: an object of field names and the text to hold, for example `manage({ host, fields: { name: "run-7" } })`. Additive: the version stays "1", and `describe()` and WebMCP carry it. The holdable fields are the entries of `_AWD_MANAGED_FIELDS`; today that is `name` (the workflow name input).
-- Page: a held field shows the held text and is read-only (`readOnly`, so the text can still be selected and copied; class `awd-managed-field`). A note under it names the host ("Workflow name: set by <host>."). No other field changes.
+- Page: a held field shows the held text and is read-only (`readOnly`, so the text can still be selected and copied; class `awd-managed-field`). It looks held: a muted fill and no focus highlight. A note under it names the host ("Workflow name: set by <host>."). No other field changes.
 - API: `setName` with other text fails with `awd: setName: name is managed by <host> (held at "<text>"); the host can change it with manage()`, alone or inside a batch; the held text passes.
 - Set back and show: a workflow load, a clone, New Workflow, undo or redo that moves a held field is set back at once and logged in `managed().setBacks` as `{ key, from, to, reason }`, in the same log as the options. `duplicateWorkflow` is now a guarded entry point (reason "workflow clone"): it renames the workflow after its own load.
 - Merge and release: a later `manage` call that names no field keeps the held ones; `fields: { name: null }` unlocks one; `manage(null)` releases all. The text stays as it is.
@@ -33,5 +33,6 @@ A host that runs the workflow reads the memory folder and the record by the work
 
 ## History
 
+- 2026-12-17: a hands-on check in a real browser showed that the held field looked like one that takes text (only its text color changed), so a click and typing did nothing with no visible reason beyond the note. It now has a muted fill and no focus highlight (a dashed edge was tried and dropped as more than the look needs); a test compares its fill with the Requirements field.
 - 2026-12-16: an independent review found that `loadPlan` checked a plan's fields only after it had released the hold and replaced the page, and returned a summary taken before the held text was typed. The fields are now checked first (`_awdCheckFields`, shared with `manage`) and the summary is taken last. Redo joined the set-back test. 2381 -> 2383.
 - 2026-12-16: created (by direct session).
