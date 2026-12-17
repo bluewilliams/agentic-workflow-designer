@@ -24621,6 +24621,76 @@ describe('Agent API: text fields a host holds (manage fields)', () => {
   }));
 });
 
+describe('Agent API: a host hides any sidebar section and the New Workflow button (manage hide)', () => {
+  const A = () => win.awd;
+  const el = id => win.document.getElementById(id);
+  const all = sel => [...win.document.querySelectorAll(sel)];
+  const shown = node => !!node && win.getComputedStyle(node).display !== 'none';
+  const failure = fn => { try { fn(); } catch (e) { return e.message; } return ''; };
+  const sections = () => all('#sidebar .sidebar-section[data-collapse-id]');
+  const hidden = node => node.classList.contains('awd-managed-hidden');   // the node panel shows only with a selected step, so the class is the test
+  // The name a host hides a section by: its collapse id, except the first one a host could hide.
+  const partOf = sec => sec.dataset.collapseId === 'memory-durable-record' ? 'memory' : sec.dataset.collapseId;
+  const NAMES = 'memory,telemetry,newWorkflow,requirements,workflow-context,default-model,repositories,add-nodes,presets,app-under-test,workflow-management,mcp-integrations,run-reports,node-config';
+  function tidy() {
+    A().manage(null);
+    win.__autoConfirm = true; win.confirm = () => true;
+    resetState(); win.render(); win.expandAllSections();
+    win.clearUndo(); win.cancelPendingSaves();
+    ['awd_prefs', 'awd_autosave'].forEach(k => win.localStorage.removeItem(k));
+  }
+  // The harness skips afterEach when a test throws, so every test also tidies in a finally.
+  const clean = fn => async () => { tidy(); try { await fn(); } finally { tidy(); } };
+
+  it('every sidebar section has a name a host can hide it by, and describe() lists the names', clean(() => {
+    expect(sections().map(partOf).sort().join(',')).toBe(NAMES.split(',').filter(n => n !== 'telemetry' && n !== 'newWorkflow').sort().join(','));
+    const hide = A().describe().find(t => t.name === 'manage').inputSchema.properties.hide;
+    expect(hide.items.enum.join(',')).toBe(NAMES);
+  }));
+
+  it('a hidden section leaves the page and a note with its heading names the host, and a release shows it again', clean(() => {
+    const names = sections().map(partOf);
+    const r = A().manage({ host: 'example-host', hide: names });
+    expect(r.hide.join(',')).toBe(names.join(','));
+    expect(sections().filter(shown).length + '|' + sections().every(hidden)).toBe('0|true');
+    const notes = all('.awd-managed-note').map(n => n.dataset.part + '=' + n.textContent);
+    expect(notes.length).toBe(names.length);
+    ['presets=Presets: set by example-host.', 'memory=Memory & Durable Record: set by example-host.', 'requirements=Workflow Name & Requirements: set by example-host.'].forEach(n => expect(n + ':' + notes.includes(n)).toBe(n + ':true'));
+    expect(all('.awd-managed-note').every(shown)).toBe(true);
+    A().manage({ hide: ['presets'] });   // the list replaces the one before
+    expect(sections().filter(hidden).map(partOf).join(',') + '|' + shown(win.sectionEl('presets')) + '|' + all('.awd-managed-note').length).toBe('presets|false|1');
+    A().manage(null);
+    expect(shown(win.sectionEl('presets')) + '|' + all('.awd-managed-note, .awd-managed-hidden').length).toBe('true|0');
+  }));
+
+  it('a hidden New Workflow button leaves the page with no note, the newWorkflow method still works, and a release shows the button again', clean(() => {
+    A().loadPreset('feature');
+    A().manage({ host: 'example-host', hide: ['newWorkflow'] });
+    expect(shown(el('newWorkflowBtn')) + '|' + all('.awd-managed-note').length).toBe('false|0');
+    expect(shown(el('newWorkflowBtn').parentNode)).toBe(true);   // Expand All and Collapse All stay
+    expect(A().newWorkflow().nodes).toBe(0);
+    A().manage(null);
+    expect(shown(el('newWorkflowBtn'))).toBe(true);
+  }));
+
+  it('manage refuses a part that is not on the page, a section by a second name, and a part that is not text, and lists the names', clean(() => {
+    [['canvas'], ['memory-durable-record'], [7], [null]].forEach(hide => {
+      const msg = failure(() => A().manage({ host: 'h', hide: hide }));
+      expect(JSON.stringify(hide) + ':' + (msg.indexOf('awd: manage: unknown part ') === 0 && msg.endsWith('(one of ' + NAMES.split(',').join(', ') + ')'))).toBe(JSON.stringify(hide) + ':true');
+    });
+    expect(A().managed() + '|' + all('.awd-managed-hidden').length).toBe('null|0');
+  }));
+
+  it('loadPlan hides the parts of the plan it loads', clean(() => {
+    A().loadPreset('feature');
+    A().manage({ host: 'example-host', hide: ['newWorkflow', 'presets', 'telemetry'] });
+    const plan = A().exportPlan();
+    A().manage(null);
+    A().loadPlan(plan);
+    expect(shown(el('newWorkflowBtn')) + '|' + shown(win.sectionEl('presets')) + '|' + A().managed().hide.join(',')).toBe('false|false|newWorkflow,presets,telemetry');
+  }));
+});
+
 document.getElementById('app').addEventListener('load', function() {
   win = this.contentWindow;
   // Expose let-scoped 'state' as a window property so tests can access it.

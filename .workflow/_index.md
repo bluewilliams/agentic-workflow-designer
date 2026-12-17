@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## agent-api-hide-any-section
+
+- record: .workflow/agent-api-hide-any-section.md
+- intent: `manage({ hide })` takes every sidebar section by its collapse id (heading read from the page for the "set by" note) and the New Workflow button (`newWorkflow`, no note), so a host that shows its own job can remove controls with no meaning there; page only, the method behind a hidden control still works
+- files: index.html (_AWD_MANAGED_PARTS, _awdSectionParts, _awdManagedPartNames, _awdManagedPart, the hide check in _awdManage, _awdRenderManaged, the manage describe entry, the newWorkflowBtn id), tests.html (hide suite), README.md
+- status: current | date: 2026-12-16 | related: .workflow/agent-api-facade-1-2.md (extends manage)
+
 ## agent-api-held-fields
 
 - record: .workflow/agent-api-held-fields.md

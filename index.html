@@ -646,7 +646,7 @@ svg.canvas{width:100%;height:100%;display:block}
   <div class="sidebar-collapse-controls">
     <button class="btn sm" data-awd-view onclick="expandAllSections()" title="Expand every sidebar section">Expand All</button>
     <button class="btn sm" data-awd-view onclick="collapseAllSections()" title="Collapse every sidebar section">Collapse All</button>
-    <button class="btn text-btn danger-subtle" style="margin-left:auto" onclick="clearCanvas()"
+    <button class="btn text-btn danger-subtle" id="newWorkflowBtn" style="margin-left:auto" onclick="clearCanvas()"
       title="Clear all nodes, connections, and inputs">New Workflow</button>
   </div>
 
@@ -18121,10 +18121,26 @@ function _awdOptionValues() {
   _AWD_OPTION_KEYS.forEach(k => { out[k] = _awdOrNull(_awdCopy(state[k])); });
   return out;
 }
+// The page parts a host can hide (manage({ hide })): the named parts below, and every sidebar section
+// by its collapse id. memory and telemetry were the first two and keep their names: memory is the Memory
+// & Durable Record section, so that section has no second name. A part with note: false leaves no
+// "set by" note where it was (a button holds no setting to explain).
 const _AWD_MANAGED_PARTS = {
   memory: { label: 'Memory & Durable Record', els: () => [sectionEl('memory-durable-record')] },
-  telemetry: { label: 'Run telemetry', els: () => [$('telemetryToggleRow'), $('telemetryFields')] }
+  telemetry: { label: 'Run telemetry', els: () => [$('telemetryToggleRow'), $('telemetryFields')] },
+  newWorkflow: { label: 'New Workflow', els: () => [$('newWorkflowBtn')], note: false }
 };
+function _awdSectionParts() {
+  return Array.from(document.querySelectorAll('#sidebar .sidebar-section[data-collapse-id]')).filter(sec => sec !== sectionEl('memory-durable-record'));
+}
+function _awdManagedPartNames() { return Object.keys(_AWD_MANAGED_PARTS).concat(_awdSectionParts().map(sec => sec.dataset.collapseId)); }
+function _awdManagedPart(name) {
+  if (Object.prototype.hasOwnProperty.call(_AWD_MANAGED_PARTS, name)) return _AWD_MANAGED_PARTS[name];
+  const sec = _awdSectionParts().find(s => s.dataset.collapseId === name);
+  if (!sec) return null;
+  const heading = sec.querySelector('h3');
+  return { label: heading ? heading.textContent.replace(/\s+/g, ' ').trim() : name, els: () => [sec] };
+}
 // The text fields a host can hold (manage({ fields })), by the name a plan gives each. A held field
 // stays on the page with the held text, read-only, and a "set by" note under it names the host.
 const _AWD_MANAGED_FIELDS = {
@@ -18197,7 +18213,7 @@ function _awdManage(spec) {
   let hide = _awdManaged ? _awdManaged.hide : [];
   if (spec.hide !== undefined) {
     if (!Array.isArray(spec.hide)) fail('hide must be an array of part names, got ' + _awdShow(spec.hide));
-    spec.hide.forEach(x => { if (!Object.prototype.hasOwnProperty.call(_AWD_MANAGED_PARTS, x)) fail('unknown part ' + _awdShow(x) + ' (one of ' + Object.keys(_AWD_MANAGED_PARTS).join(', ') + ')'); });
+    spec.hide.forEach(x => { if (!_awdManagedPart(x)) fail('unknown part ' + _awdShow(x) + ' (one of ' + _awdManagedPartNames().join(', ') + ')'); });
     hide = spec.hide.filter((x, i) => spec.hide.indexOf(x) === i);
   }
   let formats = _awdManaged ? _awdManaged.formats : null;
@@ -18260,14 +18276,16 @@ function _awdRenderManaged() {
       (head || fields).parentNode.insertBefore(note, head || fields);
     }
   }
-  _awdManaged.hide.forEach(part => {
-    const els = _AWD_MANAGED_PARTS[part].els().filter(Boolean);
+  _awdManaged.hide.forEach(name => {
+    const part = _awdManagedPart(name);
+    const els = part ? part.els().filter(Boolean) : [];
     if (!els.length) return;
     els.forEach(e => e.classList.add('awd-managed-hidden'));
+    if (part.note === false) return;
     const note = document.createElement('p');
     note.className = 'awd-managed-note';
-    note.dataset.part = part;
-    note.textContent = _AWD_MANAGED_PARTS[part].label + ': set by ' + _awdManaged.host + '.';
+    note.dataset.part = name;
+    note.textContent = part.label + ': set by ' + _awdManaged.host + '.';
     els[0].parentNode.insertBefore(note, els[0]);
   });
   Object.keys(_awdManaged.fields).forEach(key => {
@@ -18776,8 +18794,8 @@ function _awdBuildMethods() {
       inputSchema: one('prompts', { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, desc: { type: 'string' }, prompt: { type: 'string' } }, required: ['title', 'prompt'] } }), args: i => [i.prompts] },
     { name: 'getTeamSettings', description: 'Return the team settings object the Export menu writes: settings, saved workflows, org and user agents, prompts.', inputSchema: none(), args: () => [] },
     { name: 'getOptions', description: 'Return the current value of every key setOptions takes, as one plain JSON object. Read it before a partial setOptions or manage call.', inputSchema: none(), args: () => [] },
-    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, a clone, New Workflow, undo, redo, a team settings import, or a format change, and logged), hold text fields at fixed text (fields: the field stays visible and read-only with a "set by" note under it, a setter with other text fails, and it is set back and logged like an option), hide sidebar parts (memory, telemetry) behind a "set by" note, limit the format tabs, and hold delivery (delivery \'uncommitted\': every code Output node emits Leave Uncommitted, its Format offers Leave Uncommitted, Report and Documentation, and Default Delivery is hidden; for a host that delivers the work itself after its own checks). A later call merges like an object spread: only the keys it names change, a null option or field unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
-      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in each "set by" note.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, fields: { type: 'object', description: 'Text fields to hold read-only, each at the given text (' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + '); null unlocks one.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
+    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, a clone, New Workflow, undo, redo, a team settings import, or a format change, and logged), hold text fields at fixed text (fields: the field stays visible and read-only with a "set by" note under it, a setter with other text fails, and it is set back and logged like an option), hide page parts (every sidebar section by its id, the run telemetry fields, and the New Workflow button; a hidden section leaves a "set by" note, and hiding removes a control from the page without refusing its method), limit the format tabs, and hold delivery (delivery \'uncommitted\': every code Output node emits Leave Uncommitted, its Format offers Leave Uncommitted, Report and Documentation, and Default Delivery is hidden; for a host that delivers the work itself after its own checks). A later call merges like an object spread: only the keys it names change, a null option or field unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
+      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in each "set by" note.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, fields: { type: 'object', description: 'Text fields to hold read-only, each at the given text (' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + '); null unlocks one.' }, hide: { type: 'array', items: { type: 'string', enum: _awdManagedPartNames() }, description: 'The parts to hide; the list replaces the one before.' }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
       args: i => [i.release === true && Object.keys(i).length === 1 ? null : i] },
     { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, plus delivery and fields while each is held, or null when no host manages the page.', inputSchema: none(), args: () => [] },
     { name: 'lock', description: 'Make the page read-only for a host that shows a workflow that must not change: every method that edits fails with an awd: error naming the host, the reads still work, and the page refuses every edit control while the canvas still pans, zooms, and selects. A note shows the reason. Not an undo step, not persisted, not carried by exportPlan. Returns { host, reason }.',
