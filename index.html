@@ -98,6 +98,9 @@ body.sidebar-rail{grid-template-columns:var(--rail-w) 1fr}
 .awd-managed-hidden{display:none !important}
 .awd-managed-note{padding:8px 16px;margin:0;font-size:11px;color:var(--text3);border-bottom:1px solid var(--border)}
 .sidebar-section .awd-managed-note{padding:6px 0 0;border-bottom:none}
+/* A field a host holds (awd.manage fields) stays visible and readable; the note under it names the host. */
+.awd-managed-field{cursor:default;color:var(--text2)}
+.sidebar-section .awd-managed-note[data-field]{margin-top:-4px;padding:0 0 8px}
 /* Read-only page (awd.lock): the edit controls look unavailable; the lock listeners are what refuse them. */
 .awd-lock-note{padding:8px 16px;margin:0;font-size:11px;color:var(--accent);border-bottom:1px solid var(--border)}
 /* Text fields stay readable and selectable; typing in them is refused. */
@@ -17737,6 +17740,7 @@ function _awdAddNode(spec) {
 }
 function _awdSetText(method, id, text) {
   _awdText(method, text);
+  _awdCheckManagedField(method, id, text);
   return _awdStep(() => { _awdType(id, text); if (id !== 'workflowName') updatePrompt(); return _awdSummary(); });   // the name field regenerates in its own handler; the other two schedule a debounced regeneration, so regenerate now for a fresh summary
 }
 function _awdFormat(method, format) {
@@ -18104,14 +18108,14 @@ function _awdImportTeamSettings(data) {
 
 // ── 1.2 additions: read every option, and settings a host manages ──
 // getOptions() reads every key setOptions takes. manage(spec) lets the host that opened the page
-// hold some options at fixed values, hide sidebar parts, and limit the format tabs. A later call
-// merges into the spec like an object spread: it changes or adds only the keys it names, a null
-// option unlocks that key, and hide or formats replace their list only when present. manage(null)
-// (or { release: true }) releases everything; the values stay as they are. Nothing is persisted:
-// a page that no host manages looks and behaves as before.
-// "Set back and show": after a preset, a workflow load, New Workflow, undo, redo, a team settings
-// import, or a format change, every managed option that moved is set back, and each set-back is
-// logged as { key, from, to, reason } for the host to show (managed() returns the log).
+// hold some options at fixed values, hold text fields at fixed text, hide sidebar parts, and limit
+// the format tabs. A later call merges into the spec like an object spread: it changes or adds only
+// the keys it names, a null option or field unlocks that key, and hide or formats replace their list
+// only when present. manage(null) (or { release: true }) releases everything; the values stay as
+// they are. Nothing is persisted: a page that no host manages looks and behaves as before.
+// "Set back and show": after a preset, a workflow load, a clone, New Workflow, undo, redo, a team
+// settings import, or a format change, every managed option or field that moved is set back, and
+// each set-back is logged as { key, from, to, reason } for the host to show (managed() returns the log).
 function _awdOptionValues() {
   const out = {};
   _AWD_OPTION_KEYS.forEach(k => { out[k] = _awdOrNull(_awdCopy(state[k])); });
@@ -18121,14 +18125,20 @@ const _AWD_MANAGED_PARTS = {
   memory: { label: 'Memory & Durable Record', els: () => [sectionEl('memory-durable-record')] },
   telemetry: { label: 'Run telemetry', els: () => [$('telemetryToggleRow'), $('telemetryFields')] }
 };
+// The text fields a host can hold (manage({ fields })), by the name a plan gives each. A held field
+// stays on the page with the held text, read-only, and a "set by" note under it names the host.
+const _AWD_MANAGED_FIELDS = {
+  name: { id: 'workflowName', label: 'Workflow name' }
+};
 const _AWD_SET_BACK_LIMIT = 100;   // the newest entries are kept
-let _awdManaged = null;            // { host, options, hide, formats, delivery } while a host manages the page
+let _awdManaged = null;            // { host, options, fields, hide, formats, delivery } while a host manages the page
 let _awdSetBacks = [];
 let _awdEnforcing = false;
 function _awdManagedView() {
   if (!_awdManaged) return null;
   const view = { host: _awdManaged.host, options: _awdManaged.options, hide: _awdManaged.hide, formats: _awdManaged.formats, setBacks: _awdSetBacks };
   if (_awdManaged.delivery) view.delivery = _awdManaged.delivery;   // only while held: a host that never holds delivery sees the 1.2 shape
+  if (Object.keys(_awdManaged.fields).length) view.fields = _awdManaged.fields;   // the same rule: absent until a host holds a field
   return _awdCopy(view);
 }
 // setOptions may not move a managed key: the same value passes, any other value fails.
@@ -18142,6 +18152,13 @@ function _awdCheckManagedKeys(values) {
   if (values.exportFormat !== undefined && _awdManaged.formats && _awdManaged.formats.indexOf(values.exportFormat) === -1) {
     _awdFail('setOptions', 'exportFormat ' + _awdShow(values.exportFormat) + ' is not offered while ' + _awdManaged.host + ' manages the page (one of ' + _awdManaged.formats.join(', ') + ')');
   }
+}
+// A text setter may not move a held field: the held text passes, any other text fails.
+function _awdCheckManagedField(method, id, text) {
+  if (!_awdManaged) return;
+  const key = Object.keys(_awdManaged.fields).find(k => _AWD_MANAGED_FIELDS[k].id === id);
+  if (key === undefined || _awdManaged.fields[key] === text) return;
+  _awdFail(method, key + ' is managed by ' + _awdManaged.host + ' (held at ' + _awdShow(_awdManaged.fields[key]) + '); the host can change it with manage()');
 }
 // Applies values without an undo step (managed values are not the director's edits, and an undo
 // would only be set back) and without the set-back check: the guarded setExportFormat inside the
@@ -18160,8 +18177,8 @@ function _awdManage(spec) {
     _awdRenderManaged();
     return null;
   }
-  if (!_awdIsObject(spec)) fail('expects { host, options, hide, formats, delivery } or null, got ' + _awdShow(spec));
-  Object.keys(spec).forEach(k => { if (['host', 'options', 'hide', 'formats', 'delivery'].indexOf(k) === -1) fail('unknown key ' + _awdShow(k) + ' (one of host, options, hide, formats, delivery; or { release: true } alone)'); });
+  if (!_awdIsObject(spec)) fail('expects { host, options, fields, hide, formats, delivery } or null, got ' + _awdShow(spec));
+  Object.keys(spec).forEach(k => { if (['host', 'options', 'fields', 'hide', 'formats', 'delivery'].indexOf(k) === -1) fail('unknown key ' + _awdShow(k) + ' (one of host, options, fields, hide, formats, delivery; or { release: true } alone)'); });
   // delivery 'uncommitted': the host delivers the work itself after its own checks, so every code
   // Output node is held at Leave Uncommitted (see outCfg). null releases it; absent keeps it.
   if (spec.delivery !== undefined && spec.delivery !== null && spec.delivery !== 'uncommitted') fail("delivery must be 'uncommitted' or null, got " + _awdShow(spec.delivery));
@@ -18180,6 +18197,15 @@ function _awdManage(spec) {
     if (spec.formats) spec.formats.forEach(f => _awdFormat('manage', f));
     formats = spec.formats ? spec.formats.filter((x, i) => spec.formats.indexOf(x) === i) : null;
   }
+  const fields = Object.assign({}, _awdManaged ? _awdManaged.fields : {});
+  if (spec.fields !== undefined) {
+    if (!_awdIsObject(spec.fields)) fail('fields must be an object of field names and the text to hold, got ' + _awdShow(spec.fields));
+    Object.keys(spec.fields).forEach(k => {
+      if (!Object.prototype.hasOwnProperty.call(_AWD_MANAGED_FIELDS, k)) fail('unknown field ' + _awdShow(k) + ' (one of ' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + ')');
+      if (spec.fields[k] !== null && typeof spec.fields[k] !== 'string') fail('fields.' + k + ' must be a string, or null to unlock it, got ' + _awdShow(spec.fields[k]));
+      if (spec.fields[k] === null) delete fields[k]; else fields[k] = spec.fields[k];
+    });
+  }
   const merged = Object.assign({}, _awdManaged ? _awdManaged.options : {});
   Object.keys(options).forEach(k => { if (options[k] === null) delete merged[k]; else merged[k] = options[k]; });
   _awdCheckRecordRules('manage', merged);
@@ -18193,16 +18219,22 @@ function _awdManage(spec) {
   const held = _awdOptionValues();
   const coerced = _awdCoerced(_awdPick(apply, Object.keys(apply).filter(k => Object.prototype.hasOwnProperty.call(merged, k))), _awdPick(held, Object.keys(merged)));
   Object.keys(merged).forEach(k => { merged[k] = held[k]; });
+  // A field holds the text its input keeps (a one-line input drops a line break), reported like an option the app cleaned.
+  const asked = _awdPick(fields, Object.keys(spec.fields || {}).filter(k => spec.fields[k] !== null));
+  Object.keys(asked).forEach(k => { const f = $(_AWD_MANAGED_FIELDS[k].id); _awdType(f.id, asked[k]); fields[k] = f.value; });
+  coerced.push.apply(coerced, _awdCoerced(asked, _awdPick(fields, Object.keys(asked)), 'fields.'));
   const delivery = spec.delivery !== undefined ? spec.delivery : (_awdManaged ? _awdManaged.delivery : null);
-  _awdManaged = { host: spec.host !== undefined ? spec.host.trim() : _awdManaged.host, options: merged, hide: hide, formats: formats, delivery: delivery };
+  _awdManaged = { host: spec.host !== undefined ? spec.host.trim() : _awdManaged.host, options: merged, fields: fields, hide: hide, formats: formats, delivery: delivery };
   _awdRenderManaged();
   return _awdWithCoerced(_awdManagedView(), coerced);
 }
-// Hides the managed parts and the format tabs outside the list, and puts a note where each hidden
-// part was. Released, every part shows again and the notes go.
+// Hides the managed parts and the format tabs outside the list, puts a note where each hidden part
+// was, and makes each held field read-only with a note under it. Released, every part shows again,
+// every field takes typing again, and the notes go.
 function _awdRenderManaged() {
   document.querySelectorAll('.awd-managed-note').forEach(n => n.remove());
   document.querySelectorAll('.awd-managed-hidden').forEach(n => n.classList.remove('awd-managed-hidden'));
+  document.querySelectorAll('.awd-managed-field').forEach(f => { f.readOnly = false; f.classList.remove('awd-managed-field'); });
   const held = _awdManaged && _awdManaged.delivery ? _awdManaged.host : null;
   if (held !== deliveryHold) {   // the prompt, the canvas, and an open Output panel follow the hold
     deliveryHold = held;
@@ -18233,10 +18265,20 @@ function _awdRenderManaged() {
     note.textContent = _AWD_MANAGED_PARTS[part].label + ': set by ' + _awdManaged.host + '.';
     els[0].parentNode.insertBefore(note, els[0]);
   });
+  Object.keys(_awdManaged.fields).forEach(key => {
+    const field = $(_AWD_MANAGED_FIELDS[key].id);
+    field.readOnly = true;
+    field.classList.add('awd-managed-field');
+    const note = document.createElement('p');
+    note.className = 'awd-managed-note';
+    note.dataset.field = key;
+    note.textContent = _AWD_MANAGED_FIELDS[key].label + ': set by ' + _awdManaged.host + '.';
+    field.after(note);
+  });
   const formats = _awdManaged.formats;
   document.querySelectorAll('.format-tab').forEach(t => { if (formats && formats.indexOf(t.dataset.format) === -1) t.classList.add('awd-managed-hidden'); });
 }
-// Sets back every managed option that moved, and the format when it left the list.
+// Sets back every managed option and field that moved, and the format when it left the list.
 function _awdEnforce(reason) {
   if (!_awdManaged || _awdEnforcing) return;
   try {
@@ -18246,15 +18288,20 @@ function _awdEnforce(reason) {
     const formats = _awdManaged.formats;
     if (formats && fix.exportFormat === undefined && formats.indexOf(state.exportFormat) === -1) fix.exportFormat = formats[0];
     const keys = Object.keys(fix);
-    if (!keys.length) return;
-    _awdApplyQuietly(_awdCopy(fix));
+    if (keys.length) _awdApplyQuietly(_awdCopy(fix));
     keys.forEach(k => _awdSetBacks.push({ key: k, from: now[k], to: _awdOrNull(_awdCopy(state[k])), reason: reason }));
+    Object.keys(_awdManaged.fields).forEach(k => {
+      const field = $(_AWD_MANAGED_FIELDS[k].id), from = field.value;
+      if (from === _awdManaged.fields[k]) return;
+      _awdType(field.id, _awdManaged.fields[k]);
+      _awdSetBacks.push({ key: k, from: from, to: _awdManaged.fields[k], reason: reason });
+    });
     if (_awdSetBacks.length > _AWD_SET_BACK_LIMIT) _awdSetBacks = _awdSetBacks.slice(-_AWD_SET_BACK_LIMIT);
   } catch (e) {
     console.warn('awd: set-back after ' + reason + ' failed: ' + (e && e.message || e));   // the app call itself already ran; a failed set-back must not turn it into an error
   }
 }
-// The app entry points that can move a managed option. Each is rebound by name, as undo and redo
+// The app entry points that can move a managed option or field. Each is rebound by name, as undo and redo
 // are above, so every caller (a click, a shortcut, a confirm callback, the facade) is covered.
 // Only the outermost guarded call checks (a workflow load runs applyWorkflowContext inside it), so
 // a set-back carries the reason the director would recognize. Unmanaged, the check returns at once.
@@ -18269,6 +18316,7 @@ loadPreset = _awdGuarded(loadPreset, 'preset');
 deserializeWorkflow = _awdGuarded(deserializeWorkflow, 'workflow load');
 applyWorkflowContext = _awdGuarded(applyWorkflowContext, 'workflow context');
 clearCanvas = _awdGuarded(clearCanvas, 'new workflow');
+duplicateWorkflow = _awdGuarded(duplicateWorkflow, 'workflow clone');   // a clone renames the workflow after its own load
 applyTeamSettingsImport = _awdGuarded(applyTeamSettingsImport, 'team settings import');
 setExportFormat = _awdGuarded(setExportFormat, 'format change');
 undo = _awdGuarded(undo, 'undo');
@@ -18397,7 +18445,8 @@ setMode = function (mode) {
   return _awdAppSetMode.apply(this, arguments);
 };
 const _awdAppEnsureWorkflowName = ensureWorkflowName;
-ensureWorkflowName = function () { if (!_awdLock) _awdAppEnsureWorkflowName(); };   // a read (the Refine or Plan prompt) never names a locked workflow
+// A read (the Refine or Plan prompt) never names a locked workflow, nor one whose name a host holds (an empty held name stays empty).
+ensureWorkflowName = function () { if (!_awdLock && !(_awdManaged && _awdManaged.fields.name !== undefined)) _awdAppEnsureWorkflowName(); };
 loadPreset = _awdLockGuarded(loadPreset);
 deserializeWorkflow = _awdLockGuarded(deserializeWorkflow);
 clearCanvas = _awdLockGuarded(clearCanvas);
@@ -18469,7 +18518,7 @@ function _awdLoadPlan(plan) {
   });
   if (copy.managed) {
     const m = copy.managed;
-    _awdManage({ host: m.host, options: m.options || {}, hide: m.hide || [], formats: m.formats === undefined ? null : m.formats, delivery: m.delivery === undefined ? null : m.delivery });
+    _awdManage({ host: m.host, options: m.options || {}, fields: m.fields || {}, hide: m.hide || [], formats: m.formats === undefined ? null : m.formats, delivery: m.delivery === undefined ? null : m.delivery });
     _awdSetBacks = Array.isArray(m.setBacks) ? m.setBacks.filter(_awdIsObject).slice(-_AWD_SET_BACK_LIMIT) : [];
   }
   return summary;
@@ -18722,10 +18771,10 @@ function _awdBuildMethods() {
       inputSchema: one('prompts', { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, desc: { type: 'string' }, prompt: { type: 'string' } }, required: ['title', 'prompt'] } }), args: i => [i.prompts] },
     { name: 'getTeamSettings', description: 'Return the team settings object the Export menu writes: settings, saved workflows, org and user agents, prompts.', inputSchema: none(), args: () => [] },
     { name: 'getOptions', description: 'Return the current value of every key setOptions takes, as one plain JSON object. Read it before a partial setOptions or manage call.', inputSchema: none(), args: () => [] },
-    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, New Workflow, undo, redo, a team settings import, or a format change, and logged), hide sidebar parts (memory, telemetry) behind a "set by" note, limit the format tabs, and hold delivery (delivery \'uncommitted\': every code Output node emits Leave Uncommitted, its Format offers Leave Uncommitted, Report and Documentation, and Default Delivery is hidden; for a host that delivers the work itself after its own checks). A later call merges like an object spread: only the keys it names change, a null option unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
-      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in the note where a hidden part was.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
+    { name: 'manage', description: 'Let the host that opened the page hold options at fixed values (set back after a preset, a workflow load, a clone, New Workflow, undo, redo, a team settings import, or a format change, and logged), hold text fields at fixed text (fields: the field stays visible and read-only with a "set by" note under it, a setter with other text fails, and it is set back and logged like an option), hide sidebar parts (memory, telemetry) behind a "set by" note, limit the format tabs, and hold delivery (delivery \'uncommitted\': every code Output node emits Leave Uncommitted, its Format offers Leave Uncommitted, Report and Documentation, and Default Delivery is hidden; for a host that delivers the work itself after its own checks). A later call merges like an object spread: only the keys it names change, a null option or field unlocks that key, hide and formats replace their list when present. The first call must name host. { release: true } releases everything. Returns the managed spec with setBacks, or null when released. Not an undo step and not allowed inside a batch.',
+      inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The name shown in the note where a hidden part was.' }, options: { type: 'object', description: 'setOptions keys and values to hold; null unlocks a key.' }, fields: { type: 'object', description: 'Text fields to hold read-only, each at the given text (' + Object.keys(_AWD_MANAGED_FIELDS).join(', ') + '); null unlocks one.' }, hide: { type: 'array', items: { type: 'string', enum: Object.keys(_AWD_MANAGED_PARTS) } }, formats: { type: 'array', items: format, description: 'The format tabs offered; null offers all five.' }, delivery: { type: ['string', 'null'], enum: ['uncommitted', null], description: 'uncommitted holds every code Output node at Leave Uncommitted; null releases it.' }, release: { type: 'boolean', description: 'true, alone, releases everything.' } } },
       args: i => [i.release === true && Object.keys(i).length === 1 ? null : i] },
-    { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, plus delivery while it is held, or null when no host manages the page.', inputSchema: none(), args: () => [] },
+    { name: 'managed', description: 'Return what a host manages: { host, options, hide, formats, setBacks: [{ key, from, to, reason }] }, plus delivery and fields while each is held, or null when no host manages the page.', inputSchema: none(), args: () => [] },
     { name: 'lock', description: 'Make the page read-only for a host that shows a workflow that must not change: every method that edits fails with an awd: error naming the host, the reads still work, and the page refuses every edit control while the canvas still pans, zooms, and selects. A note shows the reason. Not an undo step, not persisted, not carried by exportPlan. Returns { host, reason }.',
       inputSchema: { type: 'object', properties: { host: { type: 'string', description: 'The host name shown in the note.' }, reason: { type: 'string', description: 'One line: why the page is read-only.' } }, required: ['host', 'reason'] }, args: i => [i] },
     { name: 'unlock', description: 'End read-only mode. Returns null.', inputSchema: none(), args: () => [] },

@@ -24486,6 +24486,118 @@ describe('Agent API: a read-only lock for a host that shows a workflow that must
   }));
 });
 
+describe('Agent API: text fields a host holds (manage fields)', () => {
+  const A = () => win.awd;
+  const el = id => win.document.getElementById(id);
+  const failure = fn => { try { fn(); } catch (e) { return e.message; } return ''; };
+  const note = () => { const n = win.document.querySelector('.awd-managed-note[data-field="name"]'); return n ? n.textContent : ''; };
+  const last = () => { const b = A().managed().setBacks; return JSON.stringify(b[b.length - 1]); };
+  const HELD = 'name is managed by example-host (held at "run-7"); the host can change it with manage()';
+  function tidy() {
+    A().manage(null);
+    win.__autoConfirm = true; win.confirm = () => true;
+    resetState(); win.render();
+    win.clearUndo(); win.cancelPendingSaves();
+    ['awd_prefs', 'awd_autosave'].forEach(k => win.localStorage.removeItem(k));
+  }
+  // The harness skips afterEach when a test throws, so every test also tidies in a finally.
+  const clean = fn => async () => { tidy(); try { await fn(); } finally { tidy(); } };
+  const heldFeature = () => { A().loadPreset('feature'); A().setName('draft'); win.clearUndo(); return A().manage({ host: 'example-host', fields: { name: 'run-7' } }); };
+
+  it('a held workflow name shows the held text, read-only, with a note under it naming the host, and managed() and the plan carry it, without an undo step', clean(() => {
+    const r = heldFeature();
+    expect(JSON.stringify(r.fields) + '|' + (r.coerced === undefined)).toBe('{"name":"run-7"}|true');
+    expect(JSON.stringify(A().managed())).toBe(JSON.stringify(r));
+    expect(el('workflowName').value + '|' + el('workflowName').readOnly + '|' + el('workflowName').classList.contains('awd-managed-field')).toBe('run-7|true|true');
+    expect(note()).toBe('Workflow name: set by example-host.');
+    expect(el('workflowName').nextElementSibling.dataset.field).toBe('name');
+    expect(win.getComputedStyle(el('workflowName')).display === 'none').toBe(false);
+    expect(A().exportPlan().name + '|' + JSON.stringify(A().exportPlan().managed.fields)).toBe('run-7|{"name":"run-7"}');
+    expect(A().generate('subagent').includes('workflow-memory/run-7/')).toBe(true);
+    expect(el('storyInput').readOnly + '|' + win.undoDepth()).toBe('false|0');
+  }));
+
+  it('managed() has no fields key until a host holds a field, so a host that holds none sees the earlier shape', clean(() => {
+    const r = A().manage({ host: 'example-host', options: { mcpGithub: true } });
+    expect(Object.keys(r).sort().join(',')).toBe('formats,hide,host,options,setBacks');
+    expect(el('workflowName').readOnly + '|' + note()).toBe('false|');
+  }));
+
+  it('setName with other text fails and names the host, alone or inside a batch, and the held text passes', clean(() => {
+    heldFeature();
+    expect(failure(() => A().setName('other'))).toBe('awd: setName: ' + HELD);
+    expect(failure(() => A().batch([{ tool: 'setRequirements', input: { text: 'half' } }, { tool: 'setName', input: { text: 'other' } }])).includes(HELD)).toBe(true);
+    expect(el('workflowName').value + '|' + el('storyInput').value).toBe('run-7|');
+    expect(A().setName('run-7').name).toBe('run-7');
+    expect(A().managed().setBacks.length).toBe(0);
+  }));
+
+  it('a held name moved by a workflow load, a clone, New Workflow, or undo is set back and logged with the reason', clean(() => {
+    A().loadPreset('feature'); A().setName('draft'); A().setName('later'); A().manage({ host: 'example-host', fields: { name: 'later' } });
+    const wf = A().getWorkflow(); wf.name = 'loaded';
+    A().setWorkflow(wf);
+    expect(el('workflowName').value + '|' + last()).toBe('later|{"key":"name","from":"loaded","to":"later","reason":"workflow load"}');
+    win.duplicateWorkflow();
+    expect(el('workflowName').value + '|' + last()).toBe('later|{"key":"name","from":"later (copy)","to":"later","reason":"workflow clone"}');
+    win.clearUndo();
+    A().manage({ fields: { name: null } }); A().setName('typed'); A().manage({ fields: { name: 'typed' } });
+    A().undo();   // back to the name before setName
+    expect(el('workflowName').value + '|' + last()).toBe('typed|{"key":"name","from":"later","to":"typed","reason":"undo"}');
+    win.clearCanvas();
+    expect(el('workflowName').value + '|' + last()).toBe('typed|{"key":"name","from":"","to":"typed","reason":"new workflow"}');
+    expect(win.getMemoryPath()).toBe('~/.claude/workflow-memory/typed/');
+  }));
+
+  it('a null field unlocks it and manage(null) releases all: the input takes text again, the note goes, and the text stays', clean(() => {
+    heldFeature();
+    const r = A().manage({ fields: { name: null } });
+    expect((r.fields === undefined) + '|' + el('workflowName').readOnly + '|' + note() + '|' + el('workflowName').value).toBe('true|false||run-7');
+    expect(A().setName('free').name).toBe('free');
+    A().manage({ fields: { name: 'run-8' } });
+    A().manage({ options: { mcpGithub: true } });   // a later call that names no field keeps the held one
+    expect(JSON.stringify(A().managed().fields)).toBe('{"name":"run-8"}');
+    expect(A().manage(null)).toBe(null);
+    expect(el('workflowName').readOnly + '|' + win.document.querySelectorAll('.awd-managed-note, .awd-managed-field').length + '|' + el('workflowName').value).toBe('false|0|run-8');
+  }));
+
+  it('manage refuses a bad fields spec with an awd: manage error and changes nothing', clean(() => {
+    A().setName('draft');
+    [[{ host: 'h', fields: ['name'] }, 'fields must be an object'], [{ host: 'h', fields: { title: 'x' } }, 'unknown field "title" (one of name)'], [{ host: 'h', fields: { name: 7 } }, 'fields.name must be a string, or null to unlock it'],
+      [{ host: 'h', options: { effort: 'turbo' }, fields: { name: 'x' } }, 'unknown effort']].forEach(([spec, needle]) => {
+      const msg = failure(() => A().manage(spec));
+      expect(needle + ':' + (msg.indexOf('awd: manage:') === 0 && msg.includes(needle))).toBe(needle + ':true');
+    });
+    expect(A().managed() + '|' + el('workflowName').value + '|' + el('workflowName').readOnly).toBe('null|draft|false');
+  }));
+
+  it('a field holds the text its input keeps, and the reply reports the difference as coerced', clean(() => {
+    const r = A().manage({ host: 'example-host', fields: { name: 'run\n7' } });
+    expect(JSON.stringify(r.fields) + '|' + JSON.stringify(r.coerced)).toBe('{"name":"run7"}|[{"key":"fields.name","requested":"run\\n7","actual":"run7"}]');
+    expect(A().setName('run7').name + '|' + A().managed().setBacks.length).toBe('run7|0');
+  }));
+
+  it('loadPlan holds the fields of the plan it loads, and a plan without them leaves the name free', clean(() => {
+    heldFeature();
+    const held = A().exportPlan();
+    A().manage(null); A().setName('elsewhere');
+    A().loadPlan(held);
+    expect(el('workflowName').value + '|' + el('workflowName').readOnly + '|' + note()).toBe('run-7|true|Workflow name: set by example-host.');
+    delete held.managed.fields;
+    A().loadPlan(held);
+    expect(el('workflowName').readOnly + '|' + (A().managed().fields === undefined)).toBe('false|true');
+  }));
+
+  it('a read never names a workflow whose held name is empty: the Refine and Plan prompts leave it empty', clean(() => {
+    A().loadPreset('feature'); A().setRequirements('Add a CSV export to the report page.');
+    A().manage({ host: 'example-host', fields: { name: '' } });
+    A().refinePrompt(); A().planPrompt();
+    expect(el('workflowName').value).toBe('');
+    A().manage(null);
+    A().refinePrompt();
+    expect(el('workflowName').value === '').toBe(false);
+  }));
+});
+
 document.getElementById('app').addEventListener('load', function() {
   win = this.contentWindow;
   // Expose let-scoped 'state' as a window property so tests can access it.

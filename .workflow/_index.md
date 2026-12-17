@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## agent-api-held-fields
+
+- record: .workflow/agent-api-held-fields.md
+- intent: `manage({ fields })` holds a text field (today the workflow name) at fixed text, visible and read-only with a "set by" note under it; `setName` with other text refused, set back and logged after a workflow load, a clone, New Workflow, undo or redo; carried by `managed()` and the plan only while held
+- files: index.html (_AWD_MANAGED_FIELDS, _awdCheckManagedField, the fields part of _awdManage, _awdRenderManaged and _awdEnforce, the duplicateWorkflow guard, ensureWorkflowName, loadPlan, describe entries, two CSS rules), tests.html (held fields suite), README.md
+- status: current | date: 2026-12-16 | related: .workflow/agent-api-facade-1-2.md (extends manage)
+
 ## agent-api-read-only-lock
 
 - record: .workflow/agent-api-read-only-lock.md

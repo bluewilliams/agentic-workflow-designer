@@ -29,6 +29,7 @@ A host that drives runs needs some settings to stay true for every run (the run 
 
 ## History
 
+- 2026-12-16: `manage` takes `fields` (a held text field, today the workflow name) and `duplicateWorkflow` joined the guarded entry points; the behavior is in .workflow/agent-api-held-fields.md.
 - 2026-12-06: review found that a portable export (exportPlan, the awd:meta fence) resolved an Output node on Default through the held resolver, so a held page wrote Leave Uncommitted into the saved job. Exports now use outCfgUnheld; a test proves the exported node equals the unheld export (it failed before the fix). 2359 -> 2360.
 - 2026-12-06: delivery hold added for a host whose own gates deliver the work (the director asked that its pipeline keep honoring the deliverable while delivery stays with the host). Read-time, not set-back: 16 presets store Default, so a set-back would log on every preset load. 2355 -> 2359; the main test proves every preset in all five formats emits the Leave Uncommitted text while held and its original text after release. One test mistake fixed first (defaultDelivery is a team setting, not a setOptions key).
 - 2026-12-05: created (by direct session) - 14 option keys, getOptions, manage, managed, tests, README. Two defects found by its own tests and fixed before landing: nested guards logged the inner reason; the redo test exercised the wrong undo entry (test fix).
