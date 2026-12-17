@@ -3850,10 +3850,14 @@ function memoryHomeValid(v) {
   if (!v || /[`\u0000-\u001f]/.test(v)) return false;
   return /^~([\\/]|$)/.test(v) || /^\//.test(v) || /^[A-Za-z]:[\\/]/.test(v);
 }
+// The memory home as set, as the prompts read it: cleaned, or '' when it is blank or cannot be used.
+function memoryHomeSet() {
+  const v = memoryHomeClean(state.memoryHome);
+  return memoryHomeValid(v) ? v : '';
+}
 // The memory home the prompts use: the one set, when it is valid, else the default.
 function memoryHomeValue() {
-  const v = memoryHomeClean(state.memoryHome);
-  return memoryHomeValid(v) ? v : MEMORY_HOME_DEFAULT;
+  return memoryHomeSet() || MEMORY_HOME_DEFAULT;
 }
 function getMemoryPath() {
   return memoryHomeValue().replace(/[\\/]+$/, '') + '/workflow-memory/' + effectiveNameSlug() + '/';
@@ -4395,7 +4399,7 @@ function restorePrefs() {
       const cb = $('memoryToggle');
       if (cb) { cb.checked = state.memoryEnabled; $('memoryPathField').style.display = state.memoryEnabled ? 'block' : 'none'; }
     }
-    if (typeof p.memoryHome === 'string') { state.memoryHome = p.memoryHome; syncMemoryHomeUI(); }
+    if (typeof p.memoryHome === 'string') { state.memoryHome = memoryHomeClean(p.memoryHome); syncMemoryHomeUI(); }   // stored cleaned, as every other writer stores it
     // Durable Record (optional; only meaningful when memory is on)
     state.artifactPath = typeof p.artifactPath === 'string' ? p.artifactPath : '';
     state.durableRecord = !!p.durableRecord && state.memoryEnabled;
@@ -18183,6 +18187,7 @@ function _awdImportTeamSettings(data) {
 function _awdOptionValues() {
   const out = {};
   _AWD_OPTION_KEYS.forEach(k => { out[k] = _awdOrNull(_awdCopy(state[k])); });
+  out.memoryHome = memoryHomeSet();   // the home the prompts use, so an exported plan always loads (a typed home that cannot be used reads as "")
   return out;
 }
 // The page parts a host can hide (manage({ hide })): the named parts below, and every sidebar section

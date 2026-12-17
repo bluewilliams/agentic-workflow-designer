@@ -24776,6 +24776,22 @@ describe('Memory home: where workflow memory lives', () => {
     expect(A().describe().find(e => e.name === 'setOptions').inputSchema.properties.memoryHome.type).toBe('string');
   }));
 
+  it('a typed home that cannot be used reads as "" in getOptions and exportPlan, so an exported plan loads again', clean(() => {
+    memoryOn();
+    typeHome('relative/memory');
+    expect(A().getOptions().memoryHome + '|' + A().exportPlan().options.memoryHome).toBe('|');
+    const p = A().exportPlan();
+    expect(failure(() => A().loadPlan(p)) + '|' + win.getMemoryPath()).toBe('|~/.awd/workflow-memory/fixture/');
+    typeHome(' ~/.flow-home/ ');
+    expect(A().exportPlan().options.memoryHome).toBe('~/.flow-home');
+  }));
+
+  it('a home restored from the saved preferences is stored cleaned', clean(() => {
+    win.localStorage.setItem('awd_prefs', JSON.stringify({ memoryHome: '  ~/.flow-home//  ' }));
+    win.restorePrefs();
+    expect(win.state.memoryHome + '|' + el('memoryHomeInput').value).toBe('~/.flow-home|~/.flow-home');
+  }));
+
   it('setOptions refuses a home every agent would not resolve the same way, and changes nothing', clean(() => {
     memoryOn();
     A().setOptions({ memoryHome: '~/.flow-home' });
