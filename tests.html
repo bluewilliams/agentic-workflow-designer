@@ -25149,6 +25149,104 @@ describe('Agent API 1.4: graph editing for any workflow (loops, paths, branches,
       expect(m + ':' + failure(() => A()[m]())).toContain(m + ':awd: ' + m + ': the page is read-only'));
   }));
 
+  // Review follow-up: shapes a preset never has, built the way a person or a host could build them.
+  const groupAfterInput = branches => { A().addNode({ type: 'input', label: 'In', config: {} }); return A().addParallelGroup({ branches, after: id('In') }); };
+
+  it('addBranch refuses to copy a branch with no steps, so no edge is left pointing nowhere', clean(() => {
+    const g = groupAfterInput(2);
+    A().removeStep(g.branches[0]);
+    const empty = A().listBranches(g.fork).branches.findIndex(b => !b.nodes.length);
+    const before = canvas();
+    expect(failure(() => A().addBranch(g.fork, { copyOf: empty }))).toBe('awd: addBranch: branch ' + empty + ' of fork ' + JSON.stringify(g.fork) + ' has no steps to copy (the fork feeds its join directly)');
+    expect((canvas() === before) + '|' + A().listConnections().every(c => !!labelOf(c.from) && !!labelOf(c.to))).toBe('true|true');
+  }));
+
+  it('a Skeptic kept by keepReviewer leaves its one-click loop, so the step it reviewed can take a new loop', clean(() => {
+    const g = groupAfterInput(2);
+    A().attachSkeptic(g.branches[0]);
+    A().detachLoop(g.branches[0], { keepReviewer: true });
+    const kept = nodes().find(n => /^Skeptic review/.test(n.label));
+    expect(String('reviewLoopFor' in kept.config) + '|' + A().listLoops().length).toBe('false|0');
+    A().attachSkeptic(g.branches[0]);
+    expect(String(A().listLoops().length)).toBe('1');
+  }));
+
+  it('insertStep refuses a place between a step and the gate that judges it, and before two steps on one path', clean(() => {
+    A().loadPreset('feature_fast');
+    const step = { type: 'agent', label: 'X' };
+    expect(failure(() => A().insertStep(step, { after: id('Reviewer') }))).toBe('awd: insertStep: that place is between "Reviewer" and the gate that judges it ("Review Passed?"); put the step before "Reviewer", or after the gate\'s pass branch');
+    expect(failure(() => A().insertStep(step, { before: id('Review Passed?') }))).toContain('between "Reviewer" and the gate that judges it');
+    expect(failure(() => A().insertStep(step, { before: [id('Implementer'), id('Tester')] }))).toBe('awd: insertStep: before names "Implementer" and "Tester", which are on one path; name only the first');
+  }));
+
+  it('a path edit leaves every edge it did not move alone, a gate\'s pass and revise edges to one step included', clean(() => {
+    A().loadPreset('feature_fast');
+    win.state.connections.push({ id: 'c-extra', from: id('Review Passed?'), to: id('Tester'), label: 'Revise', fromPort: 'bottom' });
+    A().insertStep({ type: 'agent', label: 'Context' }, { after: id('Planner') });
+    expect(edges().filter(e => e.indexOf('Review Passed? -') === 0).join('; ')).toBe('Review Passed? -Approved-> Tester; Review Passed? -Revise-> Implementer; Review Passed? -Revise-> Tester');
+    tidy();
+    A().loadPreset('feature_fast');
+    expect(failure(() => A().setRouteBack(id('Review Passed?'), id('Tester')))).toBe('awd: setRouteBack: ' + JSON.stringify(id('Tester')) + ' is on the gate\'s pass branch; a revise must send work somewhere else');
+  }));
+
+  it('removeStep refuses a step a one-click loop is attached to, also after its loop sends work elsewhere', clean(() => {
+    const g = groupAfterInput(2);
+    A().attachSkeptic(g.branches[0]);
+    A().setRouteBack(A().listLoops()[0].gate, g.fork);
+    expect(failure(() => A().removeStep(g.branches[0]))).toContain('a one-click loop ("Skeptic review: Agent 1") is attached to it; detachLoop removes that loop');
+  }));
+
+  it('addBranch copyOf keeps a lane gate\'s revise edge back to the fork in the copy', clean(() => {
+    const g = groupAfterInput(2);
+    A().attachSkeptic(g.branches[0]);
+    A().setRouteBack(A().listLoops()[0].gate, g.fork);
+    A().addBranch(g.fork, { copyOf: 0 });
+    expect(A().listLoops().map(l => labelOf(l.routeBack[0])).join()).toBe('Fork,Fork');
+  }));
+
+  it('listBranches stops each branch at the join, even when a branch step also feeds a step after the join', clean(() => {
+    const g = groupAfterInput(2);
+    const out = A().addNode({ type: 'output', label: 'Out', config: {} });
+    A().connect(g.join, out.id); A().connect(g.branches[0], out.id);
+    expect(A().listBranches(g.fork).branches.map(b => b.nodes.map(labelOf).join('>')).join('|')).toBe('Agent 1|Agent 2');
+  }));
+
+  it('addBranch refuses a join, as listBranches does', clean(() => {
+    A().loadPreset('cross_repo');
+    expect(failure(() => A().addBranch(id('Collect')))).toBe('awd: addBranch: ' + JSON.stringify(id('Collect')) + ' is the join of fork ' + JSON.stringify(id('Per-Repo Lanes')) + ', not a fork');
+  }));
+
+  it('a one-branch fork whose branch holds a nested fork meets at its own join, not at the nested one', clean(() => {
+    const outer = A().addNode({ type: 'parallel', label: 'Outer', config: { strategy: 'all' } });
+    const inner = A().addParallelGroup({ branches: 2 });
+    const outerJoin = A().addNode({ type: 'parallel', label: 'Outer Join', config: { strategy: 'all' } });
+    A().connect(outer.id, inner.fork); A().connect(inner.join, outerJoin.id);
+    const b = A().listBranches(outer.id);
+    expect(labelOf(b.join) + ':' + b.branches[0].nodes.map(labelOf).join('>')).toBe('Outer Join:Fork>Agent 1>Agent 2>Join');
+  }));
+
+  it('removeBranch refuses to leave one branch when the branches meet at a step, not a Parallel join', clean(() => {
+    A().loadPreset('fullstack');
+    A().detachLoop(id('Review passed?'), { keepReviewer: true });
+    expect(failure(() => A().removeBranch(id('Parallel Dev'), 0))).toContain('the branches meet at the step "Reviewer", not a Parallel join');
+  }));
+
+  it('duplicateNode refuses the Eval Author, and keeps what the canvas had selected', clean(() => {
+    A().loadPreset('feature');
+    const author = A().addEval();
+    expect(failure(() => A().duplicateNode(author.id))).toBe('awd: duplicateNode: node ' + JSON.stringify(author.id) + ' is the Eval Author, and a workflow has one (addEval, removeEval)');
+    win.selectNode(id('Planner'), true);
+    A().duplicateNode(id('Tester'));
+    expect(String(win.state.selectedId === id('Planner'))).toBe('true');
+  }));
+
+  it('detachLoop still takes out a one-click loop whose revise edge a person deleted, as the context menu does', clean(() => {
+    A().loadPreset('feature');
+    A().disconnect(id('Plan sound?'), id('Planner'));
+    A().detachLoop(id('Planner'));
+    expect(String(nodes().some(n => n.label === 'Skeptic review: Planner' || n.label === 'Plan sound?')) + '|' + has('Planner -> Implementer')).toBe('false|true');
+  }));
+
   it('every structural action on the canvas (the palette, the Quick Patterns, the node menu) has a facade method, so a host can do what a person can', clean(() => {
     const BY_HANDLER = { addNode: ['addNode'], addParallelGroup: ['addParallelGroup'], addFanOut: ['addFanOut'], duplicateNode: ['duplicateNode'], addBranchToFork: ['addBranch'],
       toggleReviewLoop: ['attachSkeptic', 'attachVerifier', 'detachLoop'], togglePreRegisteredEval: ['addEval', 'removeEval'], disconnectNode: ['disconnectNode'], deleteSelected: ['deleteNode'] };
