@@ -6834,14 +6834,20 @@ function revealNodeConfig(id) {
   }
 }
 
+// The config a copy of a node starts with: the node's own, minus what belongs to that one node.
+function duplicateConfig(config) {
+  const copy = { ...config };
+  if (copy.tools) copy.tools = [...copy.tools];
+  delete copy.depth;   // depth is a per-use choice on ONE step: a copy starts standard, like every other new node
+  delete copy.evalReplaced;   // the edges an Eval Author replaced belong to that author alone; a copy replaced nothing
+  LOOP_TAG_KEYS.forEach(k => { delete copy[k]; });   // a copy of a loop's Skeptic, Verifier, or gate is not part of that loop
+  return copy;
+}
+function duplicateNodeOf(node) { return addNode(node.type, node.x + 30, node.y + 30, node.label + ' (copy)', duplicateConfig(node.config)); }
 function duplicateNode() {
   const node = state.nodes.find(n => n.id === state.selectedId);
   if (!node) return;
-  const configCopy = { ...node.config };
-  if (configCopy.tools) configCopy.tools = [...configCopy.tools];
-  delete configCopy.depth;   // depth is a per-use choice on ONE step: a copy starts standard, like every other new node
-  delete configCopy.evalReplaced;   // the edges an Eval Author replaced belong to that author alone; a copy replaced nothing
-  addNode(node.type, node.x + 30, node.y + 30, node.label + ' (copy)', configCopy);
+  duplicateNodeOf(node);
   hideContextMenu();
 }
 
@@ -6865,72 +6871,63 @@ function deleteSelected() {
 // ═══════════════════════════════════════════════════════════
 // PARALLEL GROUP OPERATIONS
 // ═══════════════════════════════════════════════════════════
-function addParallelGroup(branchCount) {
-  pushUndo(); _undoBatch = true;
+// A new general agent, as a branch of a Quick Pattern or Add Branch makes it.
+function patternAgentConfig() {
+  return { agentType: 'general', model: state.defaultModel, tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP'], prompt: '', notes: '', maxTurns: 10 };
+}
+function canvasCenter() {
   const canvasRect = svg().getBoundingClientRect();
-  const centerX = (canvasRect.width / 2 - state.pan.x) / state.zoom;
-  const centerY = (canvasRect.height / 2 - state.pan.y) / state.zoom;
-
-  // Create fork node
+  return { x: (canvasRect.width / 2 - state.pan.x) / state.zoom, y: (canvasRect.height / 2 - state.pan.y) / state.zoom };
+}
+// The Fork (N) Quick Pattern around a point: a fork, N general agents, and a join, wired. Shared by
+// the palette and the agent API, so both build the same group. Pushes no undo step of its own.
+function buildParallelGroup(branchCount, centerX, centerY) {
   const fork = addNode('parallel', centerX - 200, centerY - 18, 'Fork', { strategy: 'all', description: `${branchCount}-way parallel execution` });
-
-  // Create branch agents
   const totalHeight = (branchCount - 1) * 90;
   const agents = [];
   for (let i = 0; i < branchCount; i++) {
-    const y = centerY - totalHeight / 2 + i * 90 - 32;
-    const agent = addNode('agent', centerX, y, `Agent ${i + 1}`, {
-      agentType: 'general', model: state.defaultModel,
-      tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP'],
-      prompt: '', notes: '', maxTurns: 10
-    });
+    const agent = addNode('agent', centerX, centerY - totalHeight / 2 + i * 90 - 32, `Agent ${i + 1}`, patternAgentConfig());
     agents.push(agent);
     addConnection(fork.id, agent.id);
   }
-
-  // Create join node
   const join = addNode('parallel', centerX + 280, centerY - 18, 'Join', { strategy: 'all', description: 'Collect results from parallel branches' });
   agents.forEach(a => addConnection(a.id, join.id));
-
+  return { fork, agents, join };
+}
+function addParallelGroup(branchCount) {
+  pushUndo(); _undoBatch = true;
+  const center = canvasCenter();
+  const group = buildParallelGroup(branchCount, center.x, center.y);
   _undoBatch = false;
-  selectNode(fork.id, true);
+  selectNode(group.fork.id, true);
   render();
   zoomFit();
-
 }
 
+// The Fan-Out Quick Pattern around a point: a Source input, N workers, and an output for each (no
+// join). Shared by the palette and the agent API. Pushes no undo step of its own.
+function buildFanOut(workerCount, centerX, centerY) {
+  const input = addNode('input', centerX - 300, centerY - 26, 'Source');
+  const totalHeight = (workerCount - 1) * 90;
+  const workers = [];
+  const outputs = [];
+  for (let i = 0; i < workerCount; i++) {
+    const worker = addNode('agent', centerX, centerY - totalHeight / 2 + i * 90 - 32, `Worker ${i + 1}`, patternAgentConfig());
+    workers.push(worker);
+    addConnection(input.id, worker.id);
+    const out = addNode('output', centerX + 280, worker.y, `Output ${i + 1}`, { deliverable: '', format: 'default' });
+    outputs.push(out);
+    addConnection(worker.id, out.id);
+  }
+  return { input, workers, outputs };
+}
 function addFanOut() {
   pushUndo(); _undoBatch = true;
-  const canvasRect = svg().getBoundingClientRect();
-  const centerX = (canvasRect.width / 2 - state.pan.x) / state.zoom;
-  const centerY = (canvasRect.height / 2 - state.pan.y) / state.zoom;
-
-  // Create input
-  const input = addNode('input', centerX - 300, centerY - 26, 'Source');
-
-  // Create 3 parallel agents (no join - fan-out pattern)
-  const agents = [];
-  for (let i = 0; i < 3; i++) {
-    const y = centerY - 90 + i * 90 - 32;
-    const agent = addNode('agent', centerX, y, `Worker ${i + 1}`, {
-      agentType: 'general', model: state.defaultModel,
-      tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP'],
-      prompt: '', notes: '', maxTurns: 10
-    });
-    agents.push(agent);
-    addConnection(input.id, agent.id);
-  }
-
-  // Each gets its own output
-  agents.forEach((a, i) => {
-    const out = addNode('output', centerX + 280, a.y, `Output ${i + 1}`, { deliverable: '', format: 'default' });
-    addConnection(a.id, out.id);
-  });
-
+  const center = canvasCenter();
+  buildFanOut(3, center.x, center.y);
   _undoBatch = false;
   render();
   zoomFit();
-
 }
 
 function addBranchToFork() {
@@ -6938,34 +6935,246 @@ function addBranchToFork() {
   const node = state.nodes.find(n => n.id === state.selectedId);
   if (!node || node.type !== 'parallel') return;
 
-  // Find existing branches from this fork
-  const children = state.connections.filter(c => c.from === node.id).map(c =>
-    state.nodes.find(n => n.id === c.to)
-  ).filter(Boolean);
+  addBranchAgent(node);
+}
+// One new general agent as a branch of a fork, below its lowest branch, wired to the fork and to
+// the join its branches meet at (forkJoin: also when a branch is several steps long).
+function addBranchAgent(fork) {
+  const children = state.connections.filter(c => c.from === fork.id).map(c => state.nodes.find(n => n.id === c.to)).filter(Boolean);
+  const maxY = children.length > 0 ? Math.max(...children.map(c => c.y + c.h)) + 30 : fork.y;
+  const avgX = children.length > 0 ? children.reduce((s, c) => s + c.x, 0) / children.length : fork.x + 280;
+  const join = forkJoin(fork.id);
+  const newAgent = addNode('agent', avgX, maxY, `Agent ${children.length + 1}`, patternAgentConfig());
+  addConnection(fork.id, newAgent.id);
+  if (join) addConnection(newAgent.id, join.id);
+  selectNode(newAgent.id);
+  return newAgent;
+}
 
-  // Find join node (a parallel node that all children connect to)
-  let joinNode = null;
-  if (children.length > 0) {
-    const childConns = state.connections.filter(c => c.from === children[0].id);
-    childConns.forEach(cc => {
-      const target = state.nodes.find(n => n.id === cc.to && n.type === 'parallel');
-      if (target) joinNode = target;
+// ═══════════════════════════════════════════════════════════
+// GRAPH SHAPES - loops, fork branches, and path edits read from the edges
+// alone, so a preset, a one-click loop, and a hand-drawn canvas are the same
+// to every caller (the context menu, the palette, and the agent API).
+// ═══════════════════════════════════════════════════════════
+// The config keys that tie a node to a one-click review loop (see REVIEW LOOPS).
+const LOOP_TAG_KEYS = ['reviewLoopFor', 'reviewLoopKind', 'reviewLoopDecisionFor'];
+// The agent types whose step exists to judge another step's work: a loop owns such a step.
+const LOOP_REVIEW_KINDS = { reviewer: 'review', adversary: 'skeptic', verifier: 'verifier' };
+
+function nodeById(id) { return state.nodes.find(n => n.id === id) || null; }
+function gateNoLabel(gate) { return (gate.config && gate.config.noLabel) || 'No'; }
+// A gate's revise edges are the ones labelled with its No label: the only edges that send work
+// back. Every other edge runs forward.
+function isReviseEdge(c) {
+  const from = nodeById(c.from);
+  return !!from && from.type === 'decision' && c.label === gateNoLabel(from);
+}
+function forwardEdges() { return state.connections.filter(c => !isReviseEdge(c)); }
+
+// The loop a gate closes, or null when the gate sends nothing back. `judged` is the step whose
+// work the gate judges (its one input). The loop owns that step when it is a Reviewer, a Skeptic,
+// or a Verifier (`kind` review, skeptic, verifier); with any other step (a Tester, a Validator)
+// the kind is `gate` and the step does work of its own. `attached` marks a one-click loop, and
+// `reviewed` is the step it was attached to.
+function loopOfGate(gate) {
+  if (!gate || gate.type !== 'decision') return null;
+  const out = state.connections.filter(c => c.from === gate.id);
+  const revise = out.filter(isReviseEdge);
+  if (!revise.length) return null;
+  const into = state.connections.filter(c => c.to === gate.id);
+  const judged = into.length === 1 ? nodeById(into[0].from) : null;
+  const cfg = (judged && judged.config) || {};
+  const attached = !!(judged && cfg.reviewLoopFor);
+  let kind = 'gate';
+  if (attached) kind = cfg.reviewLoopKind === 'verifier' ? 'verifier' : 'skeptic';
+  else if (judged && judged.type === 'agent' && LOOP_REVIEW_KINDS[cfg.agentType]) kind = LOOP_REVIEW_KINDS[cfg.agentType];
+  return {
+    gate: gate.id, judged: judged ? judged.id : null, kind, attached, reviewed: attached ? cfg.reviewLoopFor : null,
+    routeBack: revise.map(c => c.to), pass: out.filter(c => !isReviseEdge(c)).map(c => c.to),
+    maxRevisions: gate.config.maxRevisions, condition: gate.config.condition || ''
+  };
+}
+function workflowLoops() { return state.nodes.map(loopOfGate).filter(Boolean); }
+
+// How a loop comes out, or why it cannot: the gate goes, and the step it judges goes with it when
+// the loop owns that step (unless keepReviewer). The edges that fed the removed part then feed the
+// gate's pass branch, keeping their labels, so a loop that follows another gate stays on that
+// gate's pass edge.
+function loopRemoval(loop, keepReviewer) {
+  const label = id => JSON.stringify((nodeById(id) || {}).label || id);
+  if (!loop.pass.length) return { reason: 'its gate has no pass branch to reconnect' };
+  const intoGate = state.connections.filter(c => c.to === loop.gate);
+  if (intoGate.length > 1) return { reason: 'its gate has ' + intoGate.length + ' inputs; disconnect all but one' };
+  if (loop.kind === 'gate' || keepReviewer || !loop.judged) return { remove: [loop.gate], feeders: intoGate };
+  const alsoFeeds = state.connections.filter(c => c.from === loop.judged && c.to !== loop.gate);
+  if (alsoFeeds.length) return { reason: 'its review step ' + label(loop.judged) + ' also feeds ' + alsoFeeds.map(c => label(c.to)).join(', ') + '; pass keepReviewer to keep it' };
+  const sentBack = state.connections.filter(c => c.to === loop.judged && c.from !== loop.gate && isReviseEdge(c));
+  if (sentBack.length) return { reason: 'gate ' + sentBack.map(c => label(c.from)).join(', ') + ' sends work back to its review step ' + label(loop.judged) + '; pass keepReviewer to keep it' };
+  return { remove: [loop.judged, loop.gate], feeders: state.connections.filter(c => c.to === loop.judged && c.from !== loop.gate) };
+}
+// Removes what loopRemoval planned. Pushes no undo step of its own. Returns the removed ids.
+function removeLoopByPlan(loop, plan) {
+  const feeders = plan.feeders.map(c => ({ from: c.from, label: c.label, fromPort: c.fromPort }));
+  plan.remove.forEach(deleteNode);
+  feeders.forEach(f => loop.pass.forEach(to => addConnection(f.from, to, f.label || undefined, f.fromPort)));
+  return plan.remove;
+}
+
+// Shortest forward distance from a node to every node it reaches (revise edges excluded).
+function forwardDistances(fromId, edges) {
+  const dist = new Map([[fromId, 0]]);
+  const queue = [fromId];
+  while (queue.length) {
+    const id = queue.shift();
+    edges.forEach(c => { if (c.from === id && !dist.has(c.to)) { dist.set(c.to, dist.get(id) + 1); queue.push(c.to); } });
+  }
+  return dist;
+}
+// The node a fork's branches meet at, going forward: the nearest node every branch reaches. It is
+// usually a Parallel join, but branches can also meet at a step (a Reviewer after two builders).
+// A fork with one branch meets at the nearest Parallel join it reaches. Null for branches that
+// never meet (a fan-out). A branch may be any number of steps long.
+function forkJoin(forkId) {
+  const edges = forwardEdges();
+  const entries = edges.filter(c => c.from === forkId).map(c => c.to);
+  if (!entries.length) return null;
+  const reach = entries.map(e => forwardDistances(e, edges));
+  const single = entries.length === 1;
+  let best = null, bestDistance = Infinity;
+  state.nodes.forEach(n => {
+    if (n.id === forkId || (single && n.type !== 'parallel') || !reach.every(d => d.has(n.id))) return;
+    const distance = reach.reduce((sum, d) => sum + d.get(n.id), 0);
+    if (distance < bestDistance) { best = n; bestDistance = distance; }
+  });
+  return best;
+}
+// The fork a Parallel node closes as its join, or null when it is not one.
+function joinedFork(nodeId) {
+  return state.nodes.find(n => n.type === 'parallel' && n.id !== nodeId && (forkJoin(n.id) || {}).id === nodeId) || null;
+}
+// A fork's branches in edge order: each is the steps from its entry up to (not including) the
+// join, in walking order, and its exits (the steps that feed the join).
+function forkBranches(forkId) {
+  const edges = forwardEdges();
+  const join = forkJoin(forkId);
+  const joinId = join ? join.id : null;
+  const branches = edges.filter(c => c.from === forkId).map(entry => {
+    const nodes = [];
+    const queue = entry.to === joinId ? [] : [entry.to];
+    while (queue.length) {
+      const id = queue.shift();
+      if (nodes.indexOf(id) !== -1) continue;
+      nodes.push(id);
+      edges.forEach(c => { if (c.from === id && c.to !== joinId && c.to !== forkId) queue.push(c.to); });
+    }
+    const exits = joinId ? nodes.filter(id => edges.some(c => c.from === id && c.to === joinId)) : [];
+    return { entry: entry.to, nodes, exits };
+  });
+  return { fork: forkId, join: joinId, branches };
+}
+
+// Where a new piece goes in a path: { after: id } takes over that step's outgoing edges, and
+// { before: id or [ids] } takes over the incoming edges of each step, except a gate's revise
+// edge, which still sends work back to that step. Returns why the place cannot take a piece, or ''.
+function splicePlaceError(place) {
+  const after = place.after, before = place.before;
+  if ((after === undefined) === (before === undefined)) return 'give exactly one of after or before';
+  if (after !== undefined) {
+    const n = nodeById(after);
+    if (!n) return 'unknown node id ' + JSON.stringify(after);
+    if (n.type === 'output') return 'nothing comes after an output';
+    if (n.type === 'decision') return 'after a gate is ambiguous (its pass or its revise branch); use before with the step you mean';
+    if (n.type === 'parallel' && forwardEdges().filter(c => c.from === n.id).length > 1) return 'after a fork is ambiguous (which branch); use before with that branch\'s first step';
+    return '';
+  }
+  const ids = Array.isArray(before) ? before : [before];
+  if (!ids.length) return 'before needs at least one node id';
+  for (const id of ids) {
+    const n = nodeById(id);
+    if (!n) return 'unknown node id ' + JSON.stringify(id);
+    if (n.type === 'input') return 'nothing comes before an input';
+  }
+  return '';
+}
+// Puts a piece whose path starts at entryId and ends at exitId (one step: the same id) at a place
+// splicePlaceError accepted. Edges keep their ids, labels, and ports. Pushes no undo step.
+function spliceIn(entryId, exitId, place) {
+  if (place.after !== undefined) {
+    state.connections.filter(c => c.from === place.after).forEach(c => { c.from = exitId; });
+    addConnection(place.after, entryId);
+  } else {
+    const ids = Array.isArray(place.before) ? place.before : [place.before];
+    ids.forEach(id => {
+      state.connections.filter(c => c.to === id && c.from !== exitId && !isReviseEdge(c)).forEach(c => { c.to = entryId; });
+      addConnection(exitId, id);
     });
   }
+  dropDuplicateEdges();
+  render();
+}
+// Two edges with the same ends say the same thing; the first one stays.
+function dropDuplicateEdges() {
+  const seen = new Set();
+  state.connections = state.connections.filter(c => { const key = c.from + '>' + c.to; if (seen.has(key)) return false; seen.add(key); return true; });
+}
+// A spot for a piece placed after or before a step: right of `after`, or left of the first `before`.
+function spliceSpot(place) {
+  const anchor = nodeById(place.after !== undefined ? place.after : (Array.isArray(place.before) ? place.before[0] : place.before));
+  if (!anchor) return null;
+  return place.after !== undefined ? { x: anchor.x + (anchor.w || 180) + 60, y: anchor.y } : { x: anchor.x - 240, y: anchor.y };
+}
 
-  // Position new agent below the lowest existing child
-  const maxY = children.length > 0 ? Math.max(...children.map(c => c.y + c.h)) + 30 : node.y;
-  const avgX = children.length > 0 ? children.reduce((s, c) => s + c.x, 0) / children.length : node.x + 280;
+// Why a step cannot come out of its path with its inputs joined to its outputs, or ''. Loops,
+// forks, and the workflow's ends each have their own call.
+function stepRemovalError(node) {
+  const label = id => JSON.stringify((nodeById(id) || {}).label || id);
+  if (node.type === 'decision') return 'it is a gate; detachLoop removes a loop, deleteNode removes a gate alone';
+  if (node.type === 'parallel') return 'it is a fork or a join; removeBranch removes a branch, deleteNode removes the node alone';
+  if (node.type === 'input' || node.type === 'output') return 'it is an ' + node.type + '; deleteNode removes it';
+  const judging = workflowLoops().filter(l => l.judged === node.id);
+  if (judging.length) return 'gate ' + judging.map(l => label(l.gate)).join(', ') + ' judges its work; detachLoop removes the loop (keepReviewer keeps this step)';
+  const sentBack = state.connections.filter(c => c.to === node.id && isReviseEdge(c));
+  if (sentBack.length) return 'gate ' + sentBack.map(c => label(c.from)).join(', ') + ' sends work back to it; detachLoop removes that loop, or setRouteBack sends the work elsewhere';
+  return '';
+}
+// Takes a step out and joins each step that fed it to each step it fed, keeping the incoming
+// edge's label and port (a step after a gate's pass edge leaves that pass edge in place).
+function removeStepJoining(id) {
+  const into = state.connections.filter(c => c.to === id).map(c => ({ from: c.from, label: c.label, fromPort: c.fromPort }));
+  const out = state.connections.filter(c => c.from === id).map(c => ({ to: c.to, label: c.label }));
+  deleteNode(id);
+  into.forEach(i => out.forEach(o => addConnection(i.from, o.to, i.label || o.label || undefined, i.fromPort)));
+}
 
-  const newAgent = addNode('agent', avgX, maxY, `Agent ${children.length + 1}`, {
-    agentType: 'general', model: state.defaultModel,
-    tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP'],
-    prompt: '', notes: '', maxTurns: 10
+// The steps of a branch that a removal would cut from outside: edges into the branch from
+// anything but the fork or the branch itself (a gate after the join that sends work back in).
+function branchOutsideEdges(fork, branch) {
+  return state.connections.filter(c => branch.nodes.indexOf(c.to) !== -1 && c.from !== fork && branch.nodes.indexOf(c.from) === -1);
+}
+// A copy of a branch: every step with its config (duplicateConfig, and a one-click loop inside the
+// branch stays a loop of the copy), the edges inside it, the edges it sends out of the branch,
+// and the fork and join edges. Edges from outside into the branch are not copied. Pushes no undo
+// step. Returns the copy as { entry, nodes, exits }.
+function copyBranch(forkId, joinId, branch) {
+  const ids = new Map();
+  const top = Math.max(...state.nodes.filter(n => n.type !== 'input' && n.type !== 'output').map(n => n.y + (n.h || 64)));
+  const minY = Math.min(...branch.nodes.map(id => nodeById(id).y));
+  branch.nodes.forEach(id => {
+    const n = nodeById(id);
+    const copy = addNode(n.type, n.x, top + 40 + (n.y - minY), (n.label || '') + ' (copy)', duplicateConfig(n.config));
+    ids.set(id, copy.id);
   });
-  addConnection(node.id, newAgent.id);
-  if (joinNode) addConnection(newAgent.id, joinNode.id);
-
-  selectNode(newAgent.id);
+  branch.nodes.forEach(id => {
+    const n = nodeById(id), copy = nodeById(ids.get(id));
+    LOOP_TAG_KEYS.filter(k => k !== 'reviewLoopKind').forEach(k => { if (n.config[k] && ids.has(n.config[k])) copy.config[k] = ids.get(n.config[k]); });
+    if (copy.config.reviewLoopFor || copy.config.reviewLoopDecisionFor) { if (n.config.reviewLoopKind) copy.config.reviewLoopKind = n.config.reviewLoopKind; }
+  });
+  const fromFork = state.connections.find(c => c.from === forkId && c.to === branch.entry);
+  addConnection(forkId, ids.get(branch.entry), fromFork && fromFork.label || undefined, fromFork && fromFork.fromPort);
+  state.connections.filter(c => ids.has(c.from) && c.to !== forkId).forEach(c => {
+    addConnection(ids.get(c.from), ids.has(c.to) ? ids.get(c.to) : c.to, c.label || undefined, c.fromPort);
+  });
+  return { entry: ids.get(branch.entry), nodes: branch.nodes.map(id => ids.get(id)), exits: branch.exits.map(id => ids.get(id)) };
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -17789,13 +17998,19 @@ function _awdNextSpot() {
   const right = state.nodes.reduce((a, n) => (edge(n) > edge(a) ? n : a));
   return { x: edge(right) + 80, y: num(right.y) ? right.y : 250 };
 }
+// The checks addNode and insertStep share: a known type, a text label, finite coordinates, and a
+// config the panel could have set.
+function _awdNodeSpec(method, spec, types) {
+  if (!_awdIsObject(spec)) _awdFail(method, 'expects { type, label, x, y, config }, got ' + _awdShow(spec));
+  const allowed = types || Object.keys(NODE_DEFAULTS);
+  if (typeof spec.type !== 'string' || allowed.indexOf(spec.type) === -1) _awdFail(method, 'unknown type ' + _awdShow(spec.type) + ' (one of ' + allowed.join(', ') + ')');
+  _awdLabel(method, spec.label);
+  ['x', 'y'].forEach(k => { if (spec[k] !== undefined && !(typeof spec[k] === 'number' && isFinite(spec[k]))) _awdFail(method, k + ' must be a finite number, got ' + _awdShow(spec[k])); });
+  _awdNodeConfig(method, spec.type, spec.config);
+}
 function _awdAddNode(spec) {
-  if (!_awdIsObject(spec)) _awdFail('addNode', 'expects { type, label, x, y, config }, got ' + _awdShow(spec));
+  _awdNodeSpec('addNode', spec);
   const type = spec.type;
-  if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(NODE_DEFAULTS, type)) _awdFail('addNode', 'unknown type ' + _awdShow(type) + ' (one of ' + Object.keys(NODE_DEFAULTS).join(', ') + ')');
-  _awdLabel('addNode', spec.label);
-  ['x', 'y'].forEach(k => { if (spec[k] !== undefined && !(typeof spec[k] === 'number' && isFinite(spec[k]))) _awdFail('addNode', k + ' must be a finite number, got ' + _awdShow(spec[k])); });
-  _awdNodeConfig('addNode', type, spec.config);
   const spot = _awdNextSpot();
   const x = spec.x === undefined ? spot.x : spec.x;
   const y = spec.y === undefined ? spot.y : spec.y;
@@ -17922,11 +18137,6 @@ function _awdAttachSkeptic(nodeId) {
     attachReviewLoop(nodeId, 'adversary');
     return { skeptic: _awdNode(getReviewLoop(nodeId).node), gate: _awdNode(_awdLoopGate(nodeId)) };
   });
-}
-function _awdDetachLoop(nodeId) {
-  _awdNodeById('detachLoop', nodeId);
-  if (!hasReviewLoop(nodeId)) _awdFail('detachLoop', 'node ' + _awdShow(nodeId) + ' has no loop');
-  return _awdStep(() => { detachReviewLoop(nodeId); return _awdSummary(); });
 }
 // One rule for every path list the facade accepts: entries trimmed, a duplicate is an error.
 function _awdPathList(method, key, v) {
@@ -18430,7 +18640,8 @@ let _awdLock = null;
 const _AWD_LOCK_READS = ['version', 'listPresets', 'getWorkflow', 'listNodes', 'listConnections', 'generate', 'explain', 'validate', 'describe', 'catalog',
   'listAgents', 'listPrompts', 'pushAgents', 'pushPrompts', 'getTeamSettings', 'getOptions', 'managed', 'exportPlan', 'advise', 'runPlan', 'explainReport',
   'handoffBundle', 'openSpecSchema', 'exportWorkflow', 'tuningPrompt', 'ingestRunReports', 'estimateTokens', 'scanSecrets', 'listPromptLibrary',
-  'renderLibraryPrompt', 'refinePrompt', 'planPrompt', 'acceptanceCriteria', 'feedMonitor', 'lock', 'unlock', 'locked'];
+  'renderLibraryPrompt', 'refinePrompt', 'planPrompt', 'acceptanceCriteria', 'feedMonitor', 'lock', 'unlock', 'locked',
+  'listLoops', 'listBranches'];   // 1.4 reads
 // The page parts whose controls edit the workflow. A control inside one stays live only when the markup
 // marks it (or a part around it) data-awd-view, or it only folds, pins, or expands the view.
 const _AWD_LOCK_REGIONS = '#sidebar, .format-tabs, #formatRec, #promptLibBody, #agentLibBody';
@@ -18731,15 +18942,23 @@ function _awdForkById(method, id) {
   if (n.type !== 'parallel') _awdFail(method, _awdShow(id) + ' is not a parallel fork (its type is ' + n.type + ')');
   return n;
 }
-function _awdAddBranch(forkId) {
-  _awdForkById('addBranch', forkId);
+// addBranch(forkId) adds a general agent as Add Branch does; addBranch(forkId, { copyOf }) copies
+// a branch (its index, or the id of a step in it), steps, loops, and edges, as copyBranch does.
+function _awdAddBranch(forkId, options) {
+  const fork = _awdForkById('addBranch', forkId);
+  _awdOptions('addBranch', options, ['copyOf']);
+  const copyOf = options && options.copyOf;
+  const shape = forkBranches(forkId);
+  const branch = copyOf === undefined ? null : _awdBranch('addBranch', shape, copyOf);
   return _awdStep(() => {
     const before = state.nodes.length;
     const was = state.selectedId;
-    state.selectedId = forkId;
-    try { addBranchToFork(); } finally { state.selectedId = was; }
+    let copy = null;
+    try { if (branch) copy = copyBranch(forkId, shape.join, branch); else addBranchAgent(fork); } finally { state.selectedId = was; }
     render(); updatePrompt();
-    return Object.assign(_awdSummary(), { added: state.nodes.slice(before).map(n => n.id) });
+    const result = Object.assign(_awdSummary(), { added: state.nodes.slice(before).map(n => n.id) });
+    if (copy) result.branch = copy;
+    return result;
   });
 }
 function _awdSetResearchMode(forkId, mode, options, evaluationBias) {
@@ -18759,11 +18978,154 @@ function _awdSetResearchMode(forkId, mode, options, evaluationBias) {
 function _awdSetRouteBack(decisionId, targetId) {
   const fail = t => _awdFail('setRouteBack', t);
   const decision = _awdNodeById('setRouteBack', decisionId);
-  if (decision.type !== 'decision' || !decision.config || decision.config.reviewLoopDecisionFor === undefined) fail(_awdShow(decisionId) + ' is not the gate of a review loop');
+  if (!loopOfGate(decision)) fail(_awdShow(decisionId) + ' is not the gate of a review loop (a gate whose No edge sends work back)');
+  const revise = state.connections.filter(c => c.from === decisionId && isReviseEdge(c));
+  if (revise.length > 1) fail('gate ' + _awdShow(decisionId) + ' sends work back to ' + revise.length + ' steps (' + revise.map(c => _awdShow(c.to)).join(', ') + '); disconnect all but one first');
   _awdNodeById('setRouteBack', targetId);
+  if (targetId === decisionId) fail('a gate cannot send work back to itself');
   return _awdStep(() => { setReviewLoopBackTarget(decisionId, targetId); render(); updatePrompt(); return _awdNode(decision); });
 }
 function _awdAutoLayout() { return _awdStep(() => { autoLayout(); render(); return _awdSummary(); }); }
+
+// === 1.4: graph editing. Loops, paths, fork branches, and the Quick Patterns for any workflow (a
+// preset, a one-click loop, a hand-drawn canvas): each shape is read from the edges (GRAPH SHAPES),
+// so a host never walks the graph itself. Every mutator here is one undo step and runs in a batch.
+function _awdOptions(method, options, keys) {
+  if (options === undefined) return;
+  if (!_awdIsObject(options)) _awdFail(method, 'options must be an object with ' + keys.join(', ') + ', got ' + _awdShow(options));
+  const unknown = Object.keys(options).filter(k => keys.indexOf(k) === -1);
+  if (unknown.length) _awdFail(method, 'unknown option ' + _awdShow(unknown[0]) + ' (one of ' + keys.join(', ') + ')');
+}
+function _awdCount(method, key, value, min, max) {
+  if (!Number.isInteger(value) || value < min || value > max) _awdFail(method, key + ' must be a whole number from ' + min + ' to ' + max + ', got ' + _awdShow(value));
+}
+function _awdLoopView(loop) {
+  const plan = loopRemoval(loop, false);
+  return _awdCopy(Object.assign({}, loop, { removable: plan.reason ? plan.reason : true }));
+}
+// A loop named by its gate, the step the gate judges, the step a one-click loop was attached to,
+// or a step the loop sends work back to; in that order, and refused when the name fits two loops.
+function _awdLoopFor(method, ref) {
+  _awdNodeById(method, ref);
+  const loops = workflowLoops();
+  const tiers = [l => l.gate === ref, l => l.judged === ref, l => l.reviewed === ref, l => l.routeBack.indexOf(ref) !== -1];
+  for (const fits of tiers) {
+    const found = loops.filter(fits);
+    if (found.length === 1) return found[0];
+    if (found.length > 1) _awdFail(method, 'node ' + _awdShow(ref) + ' belongs to ' + found.length + ' loops (gates ' + found.map(l => _awdShow(l.gate)).join(', ') + '); pass the gate id');
+  }
+  return _awdFail(method, 'node ' + _awdShow(ref) + ' has no loop');
+}
+function _awdDetachLoop(ref, options) {
+  _awdOptions('detachLoop', options, ['keepReviewer']);
+  const keep = options && options.keepReviewer;
+  if (keep !== undefined && typeof keep !== 'boolean') _awdFail('detachLoop', 'keepReviewer must be true or false, got ' + _awdShow(keep));
+  const loop = _awdLoopFor('detachLoop', ref);
+  const plan = loopRemoval(loop, !!keep);
+  if (plan.reason) _awdFail('detachLoop', 'the loop of gate ' + _awdShow(loop.gate) + ' cannot be removed: ' + plan.reason);
+  return _awdStep(() => { removeLoopByPlan(loop, plan); render(); updateConfig(); return _awdSummary(); });
+}
+function _awdPlace(method, place) {
+  if (!_awdIsObject(place)) _awdFail(method, 'place must be { after: id } or { before: id or [ids] }, got ' + _awdShow(place));
+  _awdOptions(method, place, ['after', 'before']);
+  const before = place.before;
+  if (Array.isArray(before) && new Set(before).size !== before.length) _awdFail(method, 'before names a node twice');
+  const error = splicePlaceError(place);
+  if (error) _awdFail(method, error);
+}
+function _awdInsertStep(spec, place) {
+  _awdNodeSpec('insertStep', spec, ['agent', 'task']);
+  _awdPlace('insertStep', place);
+  return _awdStep(() => {
+    const spot = spliceSpot(place);
+    const node = addNode(spec.type, spec.x === undefined ? spot.x : spec.x, spec.y === undefined ? spot.y : spec.y, spec.label, _awdCopy(spec.config));
+    spliceIn(node.id, node.id, place);
+    return _awdWithCoerced(_awdNode(node), _awdNodeCoerced(node, spec.config));
+  });
+}
+function _awdRemoveStep(id) {
+  const node = _awdNodeById('removeStep', id);
+  const error = stepRemovalError(node);
+  if (error) _awdFail('removeStep', 'node ' + _awdShow(id) + ' cannot be removed: ' + error);
+  return _awdStep(() => { removeStepJoining(id); return _awdSummary(); });
+}
+function _awdBranches(method, forkId) {
+  _awdForkById(method, forkId);
+  const closes = joinedFork(forkId);
+  if (closes && forwardEdges().filter(c => c.from === forkId).length < 2) _awdFail(method, _awdShow(forkId) + ' is the join of fork ' + _awdShow(closes.id) + ', not a fork');
+  const shape = forkBranches(forkId);
+  if (!shape.branches.length) _awdFail(method, 'fork ' + _awdShow(forkId) + ' has no branches');
+  return shape;
+}
+// A branch named by its index, or by the id of a step in it.
+function _awdBranch(method, shape, ref) {
+  const count = shape.branches.length;
+  if (typeof ref === 'number') {
+    if (!Number.isInteger(ref) || ref < 0 || ref >= count) _awdFail(method, 'branch index must be from 0 to ' + (count - 1) + ', got ' + _awdShow(ref));
+    return shape.branches[ref];
+  }
+  if (typeof ref !== 'string') _awdFail(method, 'a branch is its index or the id of a step in it, got ' + _awdShow(ref));
+  const found = shape.branches.filter(b => b.nodes.indexOf(ref) !== -1);
+  if (!found.length) _awdFail(method, 'node ' + _awdShow(ref) + ' is not in a branch of fork ' + _awdShow(shape.fork));
+  if (found.length > 1) _awdFail(method, 'node ' + _awdShow(ref) + ' is in ' + found.length + ' branches of fork ' + _awdShow(shape.fork) + '; pass a branch index');
+  return found[0];
+}
+function _awdRemoveBranch(forkId, ref) {
+  const fail = t => _awdFail('removeBranch', t);
+  const shape = _awdBranches('removeBranch', forkId);
+  const branch = _awdBranch('removeBranch', shape, ref);
+  if (shape.branches.length < 2) fail('it is the only branch of fork ' + _awdShow(forkId) + '; deleteNode removes the fork');
+  const shared = branch.nodes.filter(id => shape.branches.some(b => b !== branch && b.nodes.indexOf(id) !== -1));
+  if (shared.length) fail('step ' + shared.map(_awdShow).join(', ') + ' is also in another branch');
+  const outside = branchOutsideEdges(forkId, branch);
+  if (outside.length) fail(outside.map(c => _awdShow((nodeById(c.from) || {}).label || c.from)).join(', ') + ' sends work into this branch; setRouteBack or disconnect moves that first');
+  return _awdStep(() => {
+    if (branch.nodes.length) branch.nodes.forEach(deleteNode);
+    else state.connections = state.connections.filter(c => !(c.from === forkId && c.to === shape.join));
+    render(); updatePrompt();
+    return _awdSummary();
+  });
+}
+function _awdAddParallelGroup(spec) {
+  const input = spec === undefined ? {} : spec;
+  _awdOptions('addParallelGroup', input, ['branches', 'after', 'before']);
+  const branches = input.branches === undefined ? 2 : input.branches;
+  _awdCount('addParallelGroup', 'branches', branches, 2, 12);
+  const place = _awdPick(input, ['after', 'before']);
+  const placed = place.after !== undefined || place.before !== undefined;
+  if (placed) _awdPlace('addParallelGroup', Object.fromEntries(Object.entries(place).filter(e => e[1] !== undefined)));
+  return _awdStep(() => {
+    const spot = placed ? spliceSpot(place) : _awdNextSpot();
+    const group = buildParallelGroup(branches, spot.x + 200, spot.y + 18);
+    if (placed) spliceIn(group.fork.id, group.join.id, place);
+    render(); updatePrompt();
+    return Object.assign(_awdSummary(), { fork: group.fork.id, join: group.join.id, branches: group.agents.map(a => a.id) });
+  });
+}
+function _awdAddFanOut(spec) {
+  const input = spec === undefined ? {} : spec;
+  _awdOptions('addFanOut', input, ['workers']);
+  const workers = input.workers === undefined ? 3 : input.workers;
+  _awdCount('addFanOut', 'workers', workers, 1, 12);
+  return _awdStep(() => {
+    const spot = _awdNextSpot();
+    const fan = buildFanOut(workers, spot.x + 300, spot.y + 26);
+    render(); updatePrompt();
+    return Object.assign(_awdSummary(), { input: fan.input.id, workers: fan.workers.map(n => n.id), outputs: fan.outputs.map(n => n.id) });
+  });
+}
+function _awdDuplicateNode(id) {
+  const node = _awdNodeById('duplicateNode', id);
+  return _awdStep(() => _awdNode(duplicateNodeOf(node)));
+}
+function _awdDisconnectNode(id) {
+  _awdNodeById('disconnectNode', id);
+  return _awdStep(() => {
+    state.connections = state.connections.filter(c => c.from !== id && c.to !== id);
+    render(); updatePrompt();
+    return _awdSummary();
+  });
+}
 
 // feedMonitor: a host that reads a run's memory folder pushes its files, and the Live Run Monitor
 // shows them as a watched run (no folder picker). Not an undo step: the monitor is not the workflow.
@@ -18843,7 +19205,9 @@ function _awdBuildMethods() {
     { name: 'removeEval', description: 'Remove the pre-registered eval. Returns the workflow summary.', inputSchema: none(), args: () => [] },
     { name: 'attachVerifier', description: 'Attach a Verifier loop to a step with the route-back rule. Returns { verifier, gate, routeBack } as node summaries.', inputSchema: one('nodeId', nodeId('an Agent or Task step')), args: i => [i.nodeId] },
     { name: 'attachSkeptic', description: 'Attach a Skeptic loop to a step. Returns { skeptic, gate } as node summaries.', inputSchema: one('nodeId', nodeId('an Agent or Task step')), args: i => [i.nodeId] },
-    { name: 'detachLoop', description: 'Remove the Skeptic or Verifier loop on a step. Returns the workflow summary.', inputSchema: one('nodeId', nodeId('the step that has the loop')), args: i => [i.nodeId] },
+    { name: 'detachLoop', description: 'Remove a loop: any gate whose No edge sends work back, from a preset, a one-click Skeptic or Verifier, or a hand-drawn canvas. The gate goes, and the step it judges goes with it when that step is a Reviewer, Skeptic, or Verifier (keepReviewer keeps it); the steps that fed them then feed the gate\'s pass branch, keeping their edge labels. nodeId names the gate, the step it judges, the step a one-click loop was attached to, or a step the loop sends work back to (refused when it fits two loops). listLoops says which loops can go and why not. Returns the workflow summary.',
+      inputSchema: { type: 'object', properties: { nodeId: nodeId('the loop\'s gate, the step it judges, or the step it reviews'), keepReviewer: { type: 'boolean', description: 'Keep the Reviewer, Skeptic, or Verifier as a plain step; only the gate goes.' } }, required: ['nodeId'] },
+      args: i => [i.nodeId, i.keepReviewer === undefined ? undefined : { keepReviewer: i.keepReviewer }] },
     { name: 'setRequirements', description: 'Set the Requirements box as typing would. Returns the workflow summary.', inputSchema: text('The requirements text.'), args: i => [i.text] },
     { name: 'setContext', description: 'Set the Workflow Context box as typing would. Returns the workflow summary.', inputSchema: text('The workflow context text.'), args: i => [i.text] },
     { name: 'setName', description: 'Set the workflow name as typing would. Returns the workflow summary.', inputSchema: text('The workflow name.'), args: i => [i.text] },
@@ -18891,10 +19255,26 @@ function _awdBuildMethods() {
     { name: 'refinePrompt', description: 'Return the Refine prompt (a requirements interview) the Refine button copies. A workflow with no name gets one first.', inputSchema: none(), args: () => [] },
     { name: 'planPrompt', description: 'Return the Plan prompt (a codebase-aware implementation plan) the Plan button copies. A workflow with no name gets one first.', inputSchema: none(), args: () => [] },
     { name: 'acceptanceCriteria', description: 'Return the acceptance criteria the designer reads from the given text, else from the Requirements box.', inputSchema: { type: 'object', properties: { text: { type: 'string' } } }, args: i => [i.text] },
-    { name: 'addBranch', description: 'Add a branch to a parallel fork. Returns the workflow summary plus added (the new node ids).', inputSchema: one('forkId', nodeId('a parallel fork')), args: i => [i.forkId] },
+    { name: 'addBranch', description: 'Add a branch to a parallel fork, wired to the fork and to the join its branches meet at. Without copyOf it is one general agent, as Add Branch makes it; with copyOf it copies that branch: every step (labels end in " (copy)"), the loops and edges inside it, and its edges to the join. Edges from outside into the copied branch are not copied (setRouteBack moves a gate\'s revise edge to the fork so every branch runs again). Returns the workflow summary plus added (the new node ids) and, with copyOf, branch ({ entry, nodes, exits }).',
+      inputSchema: { type: 'object', properties: { forkId: nodeId('a parallel fork'), copyOf: { type: ['integer', 'string'], description: 'The branch to copy: its index in listBranches, or the id of a step in it.' } }, required: ['forkId'] },
+      args: i => [i.forkId, i.copyOf === undefined ? undefined : { copyOf: i.copyOf }] },
     { name: 'setResearchMode', description: 'Set a parallel fork\'s research mode, with optional options and evaluationBias text. Returns the fork node summary.', inputSchema: { type: 'object', properties: { forkId: nodeId('a parallel fork'), mode: { type: 'string', enum: RESEARCH_MODES.map(m => m.value) }, options: { type: 'string' }, evaluationBias: { type: 'string' } }, required: ['forkId', 'mode'] }, args: i => [i.forkId, i.mode, i.options, i.evaluationBias] },
-    { name: 'setRouteBack', description: 'Set the step a review-loop gate sends work back to on a revise. Returns the gate node summary.', inputSchema: { type: 'object', properties: { decisionId: nodeId('the review-loop gate'), targetId: nodeId('the step to route back to') }, required: ['decisionId', 'targetId'] }, args: i => [i.decisionId, i.targetId] },
+    { name: 'setRouteBack', description: 'Set the step a loop\'s gate sends work back to on a revise: any gate whose No edge sends work back (a gate with several revise edges is refused). Returns the gate node summary.', inputSchema: { type: 'object', properties: { decisionId: nodeId('the review-loop gate'), targetId: nodeId('the step to route back to') }, required: ['decisionId', 'targetId'] }, args: i => [i.decisionId, i.targetId] },
     { name: 'autoLayout', description: 'Lay the canvas out as Auto Layout does. Returns the workflow summary.', inputSchema: none(), args: () => [] },
+    // 1.4: graph editing
+    { name: 'listLoops', description: 'List every loop: a gate whose No edge sends work back, from a preset, a one-click Skeptic or Verifier, or a hand-drawn canvas. Each is { gate, judged (the step whose work the gate judges, or null), kind (review, skeptic, verifier: a review step the loop owns; gate: the judged step does work of its own), attached (a one-click loop), reviewed (the step a one-click loop was attached to, or null), routeBack (the steps a revise sends work to), pass (the steps the pass branch feeds), maxRevisions, condition, removable (true, or why detachLoop refuses it) }.', inputSchema: none(), args: () => [] },
+    { name: 'listBranches', description: 'List a fork\'s branches as { fork, join, branches: [{ entry, nodes, exits }] }: each branch\'s steps from its first step up to the join, in walking order, and the steps that feed the join. join is the nearest Parallel node every branch reaches (null for a fork with no join). A branch can be any number of steps long.', inputSchema: one('forkId', nodeId('a parallel fork')), args: i => [i.forkId] },
+    { name: 'insertStep', description: 'Add an Agent or Task step into a path. after: the new step takes over that step\'s outgoing edges. before (one id or several): it takes over the incoming edges of each, except a gate\'s revise edge, which still sends work back to that step. Edges keep their labels, so a step put after a gate\'s pass edge stays on it. Refused after a gate or a fork (ambiguous), after an output, and before an input. Returns the node summary.',
+      inputSchema: { type: 'object', properties: { step: { type: 'object', description: 'The step as addNode takes it: { type: agent or task, label, config, x, y }; x and y default to a spot next to the place.' }, after: nodeId('the step the new step follows'), before: { type: ['string', 'array'], items: { type: 'string' }, description: 'The id of the step the new step precedes, or several ids.' } }, required: ['step'] },
+      args: i => [i.step, _awdPick(i, ['after', 'before'].filter(k => i[k] !== undefined))] },
+    { name: 'removeStep', description: 'Take an Agent or Task step out of its path and join each step that fed it to each step it fed, keeping the incoming edge\'s label. Refused for a step a gate judges or sends work back to (detachLoop or setRouteBack first), and for gates, forks, joins, inputs, and outputs (detachLoop, removeBranch, deleteNode). Returns the workflow summary.', inputSchema: one('id', nodeId('an Agent or Task step')), args: i => [i.id] },
+    { name: 'removeBranch', description: 'Remove one branch of a fork: every step in it. Refused for the only branch, for a step another branch shares, and while an edge from outside sends work into the branch (setRouteBack or disconnect first). Returns the workflow summary.',
+      inputSchema: { type: 'object', properties: { forkId: nodeId('a parallel fork'), branch: { type: ['integer', 'string'], description: 'The branch: its index in listBranches, or the id of a step in it.' } }, required: ['forkId', 'branch'] }, args: i => [i.forkId, i.branch] },
+    { name: 'addParallelGroup', description: 'Add the Fork (N) Quick Pattern: a fork, N general agents, and a join, wired. With after or before it goes into the path as insertStep places a step (the fork takes the incoming edges, the join the outgoing ones). Returns the workflow summary plus fork, join, and branches (the agent ids).',
+      inputSchema: { type: 'object', properties: { branches: { type: 'integer', minimum: 2, maximum: 12, description: 'How many branches; default 2.' }, after: nodeId('the step the group follows'), before: { type: ['string', 'array'], items: { type: 'string' }, description: 'The id of the step the group precedes, or several ids.' } } }, args: i => [i] },
+    { name: 'addFanOut', description: 'Add the Fan-Out Quick Pattern: a Source input, N general workers, and an output for each (no join). Returns the workflow summary plus input, workers, and outputs (ids).', inputSchema: { type: 'object', properties: { workers: { type: 'integer', minimum: 1, maximum: 12, description: 'How many workers; default 3.' } } }, args: i => [i] },
+    { name: 'duplicateNode', description: 'Copy a node as Duplicate does: its config, its label with " (copy)", placed beside it, with no edges. A copy is never part of a loop or an eval. Returns the node summary.', inputSchema: one('id', nodeId('the node')), args: i => [i.id] },
+    { name: 'disconnectNode', description: 'Remove every edge of a node, as Disconnect All does. Returns the workflow summary.', inputSchema: one('id', nodeId('the node')), args: i => [i.id] },
     { name: 'feedMonitor', description: 'Show a run in the Live Run Monitor from files a host read from its memory folder: { run, files: { name: { text, mtime } } }. Returns { tasks, agents }. Not an undo step and not allowed inside a batch.', inputSchema: { type: 'object', properties: { run: { type: 'string' }, files: { type: 'object' } }, required: ['run', 'files'] }, args: i => [i] },
     { name: 'batch', description: 'Run [{ tool, input }] entries in order as one undo step and return their results; when an entry throws, nothing from the batch stays applied. Not allowed inside: batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, manage, loadPlan, ingestRunReports, feedMonitor, lock, unlock.',
       inputSchema: one('ops', { type: 'array', items: { type: 'object', properties: { tool: { type: 'string', description: 'A method name other than batch, undo, redo, pushAgents, pushPrompts, importTeamSettings, manage, loadPlan, ingestRunReports, feedMonitor, lock, or unlock.' }, input: { type: 'object' } }, required: ['tool'] } }), args: i => [i.ops] }
@@ -18980,7 +19360,17 @@ window.awd = {
   setResearchMode: _awdMethod('setResearchMode', _awdSetResearchMode),
   setRouteBack: _awdMethod('setRouteBack', _awdSetRouteBack),
   autoLayout: _awdMethod('autoLayout', _awdAutoLayout),
-  feedMonitor: _awdMethod('feedMonitor', _awdFeedMonitor)
+  feedMonitor: _awdMethod('feedMonitor', _awdFeedMonitor),
+  // 1.4 additions (additive; see describe())
+  listLoops: _awdMethod('listLoops', () => workflowLoops().map(_awdLoopView)),
+  listBranches: _awdMethod('listBranches', forkId => _awdCopy(_awdBranches('listBranches', forkId))),
+  insertStep: _awdMethod('insertStep', _awdInsertStep),
+  removeStep: _awdMethod('removeStep', _awdRemoveStep),
+  removeBranch: _awdMethod('removeBranch', _awdRemoveBranch),
+  addParallelGroup: _awdMethod('addParallelGroup', _awdAddParallelGroup),
+  addFanOut: _awdMethod('addFanOut', _awdAddFanOut),
+  duplicateNode: _awdMethod('duplicateNode', _awdDuplicateNode),
+  disconnectNode: _awdMethod('disconnectNode', _awdDisconnectNode)
 };
 
 // WebMCP: every catalog entry becomes a tool when the page's model context offers registerTool

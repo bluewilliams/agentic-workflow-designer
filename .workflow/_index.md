@@ -2,6 +2,13 @@
 
 Scan-then-open: read this index first, match an entry against the files or capability your change touches, then open only the matched record(s). One entry per record, grouped by a stable capability slug.
 
+## agent-api-graph-editing
+
+- record: .workflow/agent-api-graph-editing.md
+- intent: window.awd 1.4 graph editing for any workflow: listLoops and detachLoop for every gate loop (preset, one-click, hand-drawn), setRouteBack on any loop, insertStep and removeStep for paths, listBranches, addBranch copyOf and removeBranch for forks, addParallelGroup, addFanOut, duplicateNode, disconnectNode; Add Branch and Duplicate canvas fixes
+- files: index.html (GRAPH SHAPES section, buildParallelGroup, buildFanOut, addBranchAgent, duplicateConfig, the 1.4 facade block, _awdNodeSpec, describe entries, lock reads), tests.html (suite "Agent API 1.4: graph editing", method pins), README.md
+- status: current | date: 2026-12-17 | related: .workflow/agent-api-facade-1-3.md (extends the graph helpers), .workflow/verifier-and-review-loop-family.md (the one-click loops detachLoop also removes)
+
 ## memory-home
 
 - record: .workflow/memory-home.md
