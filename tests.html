@@ -24080,6 +24080,32 @@ describe('Agent API facade 1.3: plans, analysis, documents, imports, libraries, 
     });
   }));
 
+  it('feedMonitor moves a picked folder that is also named workflow-memory to its own name, so a scan never drops the fed files and Unwatch removes the picked folder', clean(async () => {
+    const fakeFile = (name, text) => ({ kind: 'file', name, getFile: async () => ({ lastModified: 1, size: text.length, text: async () => text }) });
+    const fakeDir = (name, entries) => ({ kind: 'directory', name, values: async function* () { for (const e of entries) yield e; }, queryPermission: async () => 'granted', requestPermission: async () => 'granted' });
+    const realSet = win.awdIdbSet;
+    win.awdIdbSet = () => Promise.resolve();   // the picked folder is a fake handle: never saved
+    try {
+      win.disconnectRunMonitor && await win.disconnectRunMonitor();
+      // Page load: the saved folder is restored first, under its own name.
+      const picked = fakeDir('workflow-memory', [fakeDir('older-run', [fakeFile('tasks.md', '- [x] T1 old\n')])]);
+      win.runMonitor.watches.push({ handle: picked, name: win.monitorWatchName(picked.name), status: 'granted' });
+      await win.monitorPoll(false);
+      expect(Object.keys(win.runMonitor.texts).join()).toBe('workflow-memory/older-run/tasks.md');
+      // Then a host feeds its run.
+      A().feedMonitor({ run: 'proj-1', files: { 'tasks.md': { text: '- [x] T1 one\n- [ ] T2 two\n', mtime: 1 } } });
+      expect(win.runMonitor.watches.map(w => w.name + (w.fed ? ':fed' : '')).join()).toBe('workflow-memory:fed,workflow-memory-2');
+      for (let i = 0; i < 3; i++) await win.monitorPoll(false);
+      expect(Object.keys(win.runMonitor.texts).sort().join()).toBe('workflow-memory-2/older-run/tasks.md,workflow-memory/proj-1/tasks.md');
+      await win.monitorRemoveWatch('workflow-memory-2');
+      expect(win.runMonitor.watches.map(w => w.name + (w.fed ? ':fed' : '')).join()).toBe('workflow-memory:fed');
+    } finally {
+      win.awdIdbSet = realSet;
+      if (win.runMonitor.timer) clearInterval(win.runMonitor.timer);
+      win.runMonitor.watches = []; win.runMonitor.timer = null; win.runMonitor.snapshot = {}; win.runMonitor.texts = {}; win.runMonitor.fedLive = false;
+    }
+  }));
+
   it('telemetryEndpointFromClaudeSettings is off by default and only with a blank endpoint makes the prompt also read the Claude Code settings file', clean(() => {
     A().loadPreset('feature'); A().setOptions({ telemetryEnabled: true });
     expect(A().getOptions().telemetryEndpointFromClaudeSettings).toBe(false);

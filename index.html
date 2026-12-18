@@ -19193,7 +19193,17 @@ function _awdFeedMonitor(feed) {
   if (!_awdIsObject(feed.files)) fail('files must be an object of { name: { text, mtime } }, got ' + _awdShow(feed.files));
   Object.keys(feed.files).forEach(name => { const f = feed.files[name]; if (!_awdIsObject(f) || typeof f.text !== 'string') fail('file ' + _awdShow(name) + ' must be { text, mtime }'); });
   const prefix = 'workflow-memory/' + feed.run + '/';
-  if (!runMonitor.watches.some(w => w.fed)) runMonitor.watches.unshift({ name: 'workflow-memory', status: 'granted', fed: true });
+  if (!runMonitor.watches.some(w => w.fed)) {
+    // The fed watch owns the "workflow-memory/" paths a host pins its runs under. A picked folder of the
+    // same name (restored at page load, before the first feed) moves to a unique name and is read again
+    // under it, so a scan of that folder never reports the fed files as removed and Unwatch finds the row.
+    const clash = runMonitor.watches.find(w => w.name === 'workflow-memory');
+    if (clash) {
+      clash.name = monitorWatchName('workflow-memory');
+      [runMonitor.snapshot, runMonitor.texts].forEach(m => Object.keys(m).forEach(p => { if (p.indexOf('workflow-memory/') === 0) delete m[p]; }));
+    }
+    runMonitor.watches.unshift({ name: 'workflow-memory', status: 'granted', fed: true });
+  }
   Object.keys(runMonitor.texts).forEach(p => { if (p.indexOf(prefix) === 0) delete runMonitor.texts[p]; });
   Object.keys(feed.files).forEach(name => {
     const f = feed.files[name];
