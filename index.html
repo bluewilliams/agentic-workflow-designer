@@ -7049,14 +7049,20 @@ function forkJoin(forkId) {
   return best;
 }
 // A one-branch fork meets at the nearest Parallel node down its branch that is neither a fork
-// itself nor the join of a fork nested inside the branch.
+// nested in the branch nor that nested fork's join. A nested fork opens two or more branches that
+// meet again; a join that feeds two steps that never meet is not one.
 function loneBranchJoin(forkId, dist, edges) {
-  const isFork = id => edges.filter(c => c.from === id).length > 1;
-  const nested = [...dist.keys()].filter(id => { const n = nodeById(id); return n && n.type === 'parallel' && isFork(id); });
-  const nestedJoins = new Set(nested.map(id => (forkJoin(id) || {}).id).filter(Boolean));
+  const nestedJoins = new Map();
+  dist.forEach((d, id) => {
+    const n = nodeById(id);
+    if (!n || n.type !== 'parallel' || id === forkId || edges.filter(c => c.from === id).length < 2) return;
+    const join = forkJoin(id);
+    if (join) nestedJoins.set(id, join.id);
+  });
+  const skip = new Set([...nestedJoins.keys(), ...nestedJoins.values()]);
   const candidates = [...dist.entries()].filter(e => {
     const n = nodeById(e[0]);
-    return e[1] > 0 && n && n.id !== forkId && n.type === 'parallel' && !isFork(n.id) && !nestedJoins.has(n.id);
+    return e[1] > 0 && n && n.id !== forkId && n.type === 'parallel' && !skip.has(n.id);
   }).sort((a, b) => a[1] - b[1]);
   return candidates.length ? nodeById(candidates[0][0]) : null;
 }
@@ -7099,8 +7105,8 @@ function splicePlaceError(place) {
     if (n.type === 'output') return 'nothing comes after an output';
     if (n.type === 'decision') return 'after a gate is ambiguous (its pass or its revise branch); use before with the step you mean';
     if (n.type === 'parallel' && forwardEdges().filter(c => c.from === n.id).length > 1) return 'after a fork is ambiguous (which branch); use before with that branch\'s first step';
-    const gate = state.connections.map(c => (c.from === n.id ? nodeById(c.to) : null)).find(t => t && t.type === 'decision');
-    if (gate) return judgedPlaceError(n, gate);
+    const judge = state.connections.map(c => (c.from === n.id ? loopOfGate(nodeById(c.to)) : null)).find(l => l && l.judged === n.id);
+    if (judge) return judgedPlaceError(n, nodeById(judge.gate));
     return '';
   }
   const ids = Array.isArray(before) ? before : [before];
@@ -7109,7 +7115,8 @@ function splicePlaceError(place) {
     const n = nodeById(id);
     if (!n) return 'unknown node id ' + JSON.stringify(id);
     if (n.type === 'input') return 'nothing comes before an input';
-    if (n.type === 'decision') { const into = state.connections.find(c => c.to === n.id); if (into) return judgedPlaceError(nodeById(into.from), n); }
+    const loop = loopOfGate(n);
+    if (loop && loop.judged) return judgedPlaceError(nodeById(loop.judged), n);
   }
   const edges = forwardEdges();
   for (const id of ids) {
@@ -19056,7 +19063,8 @@ function _awdDetachLoop(ref, options) {
   if (keep !== undefined && typeof keep !== 'boolean') _awdFail('detachLoop', 'keepReviewer must be true or false, got ' + _awdShow(keep));
   // A one-click loop whose revise edge a person deleted has no gate loop left, but its tags still
   // tie it to its step; it comes out as the context menu takes it out.
-  if (!keep && typeof ref === 'string' && hasReviewLoop(ref) && !workflowLoops().some(l => l.reviewed === ref)) {
+  _awdNodeById('detachLoop', ref);
+  if (!keep && hasReviewLoop(ref) && !workflowLoops().some(l => l.reviewed === ref)) {
     return _awdStep(() => { detachReviewLoop(ref); return _awdSummary(); });
   }
   const loop = _awdLoopFor('detachLoop', ref);

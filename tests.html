@@ -25225,6 +25225,19 @@ describe('Agent API 1.4: graph editing for any workflow (loops, paths, branches,
     expect(labelOf(b.join) + ':' + b.branches[0].nodes.map(labelOf).join('>')).toBe('Outer Join:Fork>Agent 1>Agent 2>Join');
   }));
 
+  it('a one-branch fork meets at a join that feeds two steps, and a gate with two inputs judges nothing, so a step may go before it', clean(() => {
+    const fork = A().addNode({ type: 'parallel', label: 'F', config: { strategy: 'all' } });
+    const a = A().addNode({ type: 'agent', label: 'A' });
+    const join = A().addNode({ type: 'parallel', label: 'J', config: { strategy: 'all' } });
+    const b = A().addNode({ type: 'agent', label: 'B' }), c = A().addNode({ type: 'agent', label: 'C' });
+    [[fork.id, a.id], [a.id, join.id], [join.id, b.id], [join.id, c.id]].forEach(e => A().connect(e[0], e[1]));
+    const shape = A().listBranches(fork.id);
+    expect(labelOf(shape.join) + ':' + shape.branches[0].nodes.map(labelOf).join('>')).toBe('J:A');
+    const gate = A().addNode({ type: 'decision', label: 'G', config: { yesLabel: 'Yes', noLabel: 'No' } });
+    A().connect(b.id, gate.id); A().connect(c.id, gate.id); A().connect(gate.id, b.id, 'No');
+    expect(failure(() => A().insertStep({ type: 'agent', label: 'X' }, { before: gate.id }))).toBe('');
+  }));
+
   it('removeBranch refuses to leave one branch when the branches meet at a step, not a Parallel join', clean(() => {
     A().loadPreset('fullstack');
     A().detachLoop(id('Review passed?'), { keepReviewer: true });
