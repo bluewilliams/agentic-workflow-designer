@@ -3426,6 +3426,7 @@ let state = {
   selectedId: null,
   mode: 'select',
   connectFrom: null,
+  connectFromPort: null,   // the port a connection started from ('out', 'in', 'bottom'), or null for a node click in Connect mode
   pan: { x: 0, y: 0 },
   zoom: 1,
   nextId: 1,
@@ -6770,6 +6771,18 @@ function addNode(type, x, y, label, config) {
   return node;
 }
 
+// The branch an edge from a Decision takes when nobody named one. A gate's branches are found by
+// their edge labels (the route-back dropdown, the revise styling, Explain and every format read
+// them), so an unlabeled edge from a gate is neither branch. The bottom port is the No branch;
+// every other way out (the right port, a node click in Connect mode, an agent's connect without a
+// label) is the Yes branch. A gate a person places from the palette then routes the same way as
+// one a preset or a review loop builds. Any other node keeps the edge as asked.
+function decisionBranchEdge(fromNode, label, fromPort) {
+  if (!fromNode || fromNode.type !== 'decision' || label) return { label: label, fromPort: fromPort };
+  const cfg = fromNode.config || {};
+  return fromPort === 'bottom' ? { label: cfg.noLabel || 'No', fromPort: 'bottom' } : { label: cfg.yesLabel || 'Yes', fromPort: fromPort };
+}
+
 function addConnection(fromId, toId, label, fromPort) {
   if (fromId === toId) return;
   const exists = state.connections.find(c => c.from === fromId && c.to === toId);
@@ -8048,10 +8061,12 @@ wrap.addEventListener('mousedown', e => {
     if (nodeEl) {
       if (!state.connectFrom) {
         state.connectFrom = nodeEl.dataset.id;
+        state.connectFromPort = port ? port.getAttribute('data-dir') : null;
         nodeEl.classList.add('connecting-hint');
         $('statusInfo').textContent = 'Click target node...';
       } else {
-        addConnection(state.connectFrom, nodeEl.dataset.id);
+        const edge = decisionBranchEdge(state.nodes.find(n => n.id === state.connectFrom), undefined, state.connectFromPort === 'bottom' ? 'bottom' : undefined);
+        addConnection(state.connectFrom, nodeEl.dataset.id, edge.label, edge.fromPort);
         document.querySelector('.connecting-hint')?.classList.remove('connecting-hint');
         state.connectFrom = null;
         tempLayer().innerHTML = '';
@@ -8129,7 +8144,8 @@ wrap.addEventListener('mousemove', e => {
       const tmp = tempLayer();
       tmp.innerHTML = '';
       const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      const sx = from.x + from.w, sy = from.y + from.h / 2;
+      const fromBottom = state.connectFromPort === 'bottom' && from.type === 'decision';   // a gate's No branch leaves from its bottom port
+      const sx = fromBottom ? from.x + from.w / 2 : from.x + from.w, sy = fromBottom ? from.y + from.h : from.y + from.h / 2;
       line.setAttribute('d', bezierPath(sx, sy, state.mousePos.x, state.mousePos.y));
       line.setAttribute('class', 'temp-connection');
       line.setAttribute('marker-end', 'url(#arrowhead-accent)');
@@ -18125,7 +18141,8 @@ function _awdConnect(from, to, label) {
   _awdLabel('connect', label);
   const existing = state.connections.find(c => c.from === from && c.to === to);
   if (existing) return _awdConnection(existing);
-  return _awdStep(() => _awdConnection(addConnection(from, to, label)));
+  const edge = decisionBranchEdge(state.nodes.find(n => n.id === from), label);   // from a Decision, no label means its Yes branch
+  return _awdStep(() => _awdConnection(addConnection(from, to, edge.label, edge.fromPort)));
 }
 function _awdDisconnect(from, to) {
   const edge = state.connections.find(c => c.from === from && c.to === to);
@@ -19264,8 +19281,8 @@ function _awdBuildMethods() {
     { name: 'updateNode', description: 'Merge a label and a config patch into a node, with the addNode checks. Returns the node summary.',
       inputSchema: { type: 'object', properties: Object.assign({ id: nodeId('the node') }, nodeFields), required: ['id'] }, args: i => [i.id, _awdPick(i, ['label', 'config'].filter(k => i[k] !== undefined))] },
     { name: 'deleteNode', description: 'Remove a node and its edges. Returns the workflow summary.', inputSchema: one('id', nodeId('the node')), args: i => [i.id] },
-    { name: 'connect', description: 'Add an edge from one node to another (an existing edge is returned unchanged). Returns the connection summary.',
-      inputSchema: { type: 'object', properties: { from: nodeId('the source node'), to: nodeId('the target node'), label: { type: 'string', description: 'The edge label, for example a Decision branch.' } }, required: ['from', 'to'] }, args: i => [i.from, i.to, i.label] },
+    { name: 'connect', description: 'Add an edge from one node to another (an existing edge is returned unchanged). From a Decision, the label names the branch: pass the gate\'s No label (its noLabel, default "No") for the edge that sends work back; with no label the edge is the Yes branch and gets the gate\'s Yes label. Returns the connection summary.',
+      inputSchema: { type: 'object', properties: { from: nodeId('the source node'), to: nodeId('the target node'), label: { type: 'string', description: 'The edge label. From a Decision: the gate\'s No label for the revise branch; omitted, the Yes branch.' } }, required: ['from', 'to'] }, args: i => [i.from, i.to, i.label] },
     { name: 'disconnect', description: 'Remove the edge from one node to another. Returns the workflow summary.',
       inputSchema: { type: 'object', properties: { from: nodeId('the source node'), to: nodeId('the target node') }, required: ['from', 'to'] }, args: i => [i.from, i.to] },
     { name: 'addEval', description: 'Add the pre-registered eval on the Input that anchors the run (the Input with edges, else the only Input; inputId chooses when several have edges). Returns the Eval Author node summary.', inputSchema: { type: 'object', properties: { inputId: nodeId('the Input to anchor on (optional)') } }, args: i => [i.inputId] },

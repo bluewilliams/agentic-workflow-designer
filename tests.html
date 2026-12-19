@@ -228,6 +228,7 @@ function resetState() {
   win.state.selectedId = null;
   win.state.mode = 'select';
   win.state.connectFrom = null;
+  win.state.connectFromPort = null;
   win.state.pan = { x: 0, y: 0 };
   win.state.zoom = 1;
   win.state.nextId = 1;
@@ -18856,6 +18857,95 @@ describe('Route back to: every gate with a No edge offers it, however the gate w
     const gate = win.state.nodes.find(n => n.type === 'decision' && /plan sound/i.test(n.label));
     win.selectNode(gate.id); win.updateConfig();
     expect(routeSelect().closest('.config-field').querySelector('label').getAttribute('title')).toContain('receives the work when this gate says no');
+  });
+
+  // A gate placed from the palette: the edges a person draws from it name their branch by the port
+  // they leave from (bottom = No, right = Yes), the same labels a preset or a review loop gives.
+  const press = (el) => el.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true, view: win, button: 0, clientX: 400, clientY: 300 }));
+  const portOf = (id, dir) => win.document.querySelector('.node-group[data-id="' + id + '"] .port[data-dir="' + dir + '"]');
+  const draw = (fromId, dir, toId) => { press(portOf(fromId, dir)); press(portOf(toId, 'in')); };
+  function paletteGate(yes, no) {
+    resetState();
+    const planner = win.addNode('agent', 0, 0, 'Planner', { agentType: 'planner', model: 'opus-5', tools: ['Read'], prompt: '', maxTurns: 10 });
+    const builder = win.addNode('agent', 300, 0, 'Builder', { agentType: 'coder', model: 'opus-5', tools: ['Read'], prompt: '', maxTurns: 10 });
+    const out = win.addNode('output', 900, 0, 'Done', {});
+    const gate = win.addNode('decision', 600, 0, 'Decision', yes ? { yesLabel: yes, noLabel: no } : undefined);   // the palette's defaults, or custom branch labels
+    win.addConnection(planner.id, builder.id); win.addConnection(builder.id, gate.id);
+    return { planner, builder, gate, out };
+  }
+  it('a palette gate\'s edge drawn from its bottom port is its No branch, so the gate offers Route back to and re-points it', () => {
+    const { planner, builder, gate, out } = paletteGate();
+    draw(gate.id, 'out', out.id);
+    draw(gate.id, 'bottom', builder.id);
+    const yesEdge = win.state.connections.find(c => c.from === gate.id && c.to === out.id);
+    const noEdge = win.state.connections.find(c => c.from === gate.id && c.to === builder.id);
+    expect(yesEdge.label + '|' + noEdge.label + '|' + noEdge.fromPort).toBe('Yes|No|bottom');
+    expect(win.isReviseBackEdge(noEdge) + '|' + win.isReviseBackEdge(yesEdge)).toBe('true|false');
+    expect(win.state.connectFrom + '|' + win.state.connectFromPort).toBe('null|bottom');   // the connection ended; the port is read again at the next start
+    win.selectNode(gate.id); win.updateConfig();
+    const cs = routeSelect();
+    expect(cs.querySelector('.custom-select-trigger').textContent).toBe('Builder');
+    cs.querySelector('.custom-select-option[data-value="' + planner.id + '"]').click();
+    expect(noEdge.to).toBe(planner.id);
+    expect(win.state.connections.filter(c => c.from === gate.id && c.label === 'No').length).toBe(1);
+  });
+  it('a gate the person wires by hand writes the same prompt in all five formats as the same gate with labeled edges', () => {
+    const drawn = paletteGate('Passed', 'Needs revision');
+    draw(drawn.gate.id, 'out', drawn.out.id);
+    draw(drawn.gate.id, 'bottom', drawn.builder.id);
+    const FORMATS = ['prompt', 'subagent', 'teams', 'sdk', 'claude'];
+    const byHand = FORMATS.map(f => win.awd.generate(f));
+    const built = paletteGate('Passed', 'Needs revision');
+    win.addConnection(built.gate.id, built.out.id, 'Passed');
+    win.addConnection(built.gate.id, built.builder.id, 'Needs revision', 'bottom');
+    FORMATS.forEach((f, i) => expect(f + ':' + (win.awd.generate(f) === byHand[i])).toBe(f + ':true'));
+    expect(byHand[1]).toContain('Needs revision');
+  });
+  it('an edge drawn from a gate\'s right port, or from the gate in Connect mode, is its Yes branch and takes the gate\'s own Yes label', () => {
+    const { builder, gate, out } = paletteGate('Ship it', 'Rework');
+    draw(gate.id, 'out', out.id);
+    win.setMode('connect');
+    press(win.document.querySelector('.node-group[data-id="' + gate.id + '"]'));
+    press(win.document.querySelector('.node-group[data-id="' + builder.id + '"]'));
+    win.setMode('select');
+    expect(win.state.connections.filter(c => c.from === gate.id).map(c => c.label + ':' + (c.fromPort || '')).join(',')).toBe('Ship it:right,Ship it:right');
+  });
+  it('an edge drawn from a step that is not a gate stays unlabeled, as before', () => {
+    const { planner, out } = paletteGate();
+    draw(planner.id, 'out', out.id);
+    const edge = win.state.connections.find(c => c.from === planner.id && c.to === out.id);
+    expect(edge.label + '|' + edge.fromPort).toBe('|right');
+  });
+  it('one undo removes a drawn No edge, and the gate offers no Route back to again', () => {
+    const { builder, gate } = paletteGate();
+    draw(gate.id, 'bottom', builder.id);
+    expect(win.state.connections.some(c => c.from === gate.id && c.label === 'No')).toBe(true);
+    win.undo();
+    expect(win.state.connections.some(c => c.from === gate.id)).toBe(false);
+    win.selectNode(gate.id); win.updateConfig();
+    expect(routeSelect()).toBe(null);
+  });
+  it('while a connection from a gate\'s bottom port is pending, the guide line leaves from that port', () => {
+    const { gate } = paletteGate();
+    press(portOf(gate.id, 'bottom'));
+    win.document.getElementById('canvasWrap').dispatchEvent(new win.MouseEvent('mousemove', { bubbles: true, view: win, clientX: 500, clientY: 500 }));
+    const d = win.document.querySelector('.temp-connection').getAttribute('d');
+    expect(d.indexOf('M' + (gate.x + gate.w / 2) + ',' + (gate.y + gate.h) + ' ')).toBe(0);
+    win.state.connectFrom = null; win.document.querySelector('.connecting-hint')?.classList.remove('connecting-hint');
+  });
+  it('through the agent API, connect from a gate with no label makes its Yes branch, and with the gate\'s No label its revise branch', () => {
+    const { planner, builder, gate, out } = paletteGate('Passed', 'Needs revision');
+    const yes = win.awd.connect(gate.id, out.id);
+    const no = win.awd.connect(gate.id, builder.id, 'Needs revision');
+    expect(yes.label + '|' + no.label).toBe('Passed|Needs revision');
+    expect(win.awd.connect(gate.id, out.id, 'Other').label).toBe('Passed');   // an existing edge comes back unchanged
+    expect(win.awd.connect(planner.id, out.id).label).toBe('');               // a step that is not a gate keeps an unlabeled edge
+    win.selectNode(gate.id); win.updateConfig();
+    expect(routeSelect().querySelector('.custom-select-trigger').textContent).toBe('Builder');
+    win.awd.setRouteBack(gate.id, planner.id);
+    expect(win.state.connections.find(c => c.from === gate.id && c.label === 'Needs revision').to).toBe(planner.id);
+    win.awd.undo(); win.awd.undo(); win.awd.undo(); win.awd.undo();
+    expect(win.state.connections.some(c => c.from === gate.id)).toBe(false);
   });
 });
 

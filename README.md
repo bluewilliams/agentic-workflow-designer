@@ -454,7 +454,7 @@ An agent that reaches the designer's page builds and reads workflows through one
 | `addNode({ type, label, x, y, config })` | `type` from the node types; omitted x and y place it right of the rightmost node | the node summary with its new id |
 | `updateNode(id, { label, config })` | a node id and a patch | the node summary |
 | `deleteNode(id)` | a node id | the workflow summary |
-| `connect(from, to, label)` | two node ids | the connection summary (an existing edge comes back unchanged) |
+| `connect(from, to, label)` | two node ids, an optional label | the connection summary (an existing edge comes back unchanged). From a Decision the label names the branch: the gate's No label for the edge that sends work back; with no label the edge is the Yes branch and gets the gate's Yes label |
 | `disconnect(from, to)` | two node ids | the workflow summary |
 | `addEval(inputId)` | optional: the Input to anchor on, needed only when more than one Input has edges | the Eval Author node summary |
 | `removeEval()` | none | the workflow summary |
