@@ -7381,9 +7381,16 @@ function detachReviewLoop(targetId) {
 // so this just moves that one edge and re-renders. Undoable.
 function setReviewLoopBackTarget(decisionId, targetNodeId) {
   const decision = state.nodes.find(n => n.id === decisionId);
-  if (!decision || decision.type !== 'decision') return;
+  if (!decision || decision.type !== 'decision' || !targetNodeId) return;
   const edge = state.connections.find(c => c.from === decisionId && c.label === (decision.config.noLabel || 'No'));
-  if (!edge || edge.to === targetNodeId) return;
+  if (!edge) {
+    // A gate with no No edge yet (placed from the palette): choosing where its No sends the work draws that edge,
+    // from the bottom port, as drawing it by hand does. Only a step before the gate qualifies.
+    if (decisionId === targetNodeId || !stepsBeforeGate(decisionId).has(targetNodeId)) return;
+    if (addConnection(decisionId, targetNodeId, decision.config.noLabel || 'No', 'bottom')) updateConfig();
+    return;
+  }
+  if (edge.to === targetNodeId) return;
   if (decisionId === targetNodeId) return; // never a self-loop
   pushUndo();
   edge.to = targetNodeId;
@@ -7650,7 +7657,9 @@ function updateConfig() {
       const noLabel = node.config.noLabel || 'No';
       const backEdge = state.connections.find(c => c.from === node.id && c.label === noLabel);
       const currentTarget = backEdge ? backEdge.to : node.config.reviewLoopDecisionFor;
-      if (currentTarget !== undefined) {
+      // Every gate offers it, with a No edge or not yet: a gate placed from the palette gets its route by choosing here,
+      // as it would by drawing from its bottom port (the choice creates the No edge).
+      {
         const before = stepsBeforeGate(node.id);   // only steps before the gate; a target already set elsewhere stays listed (validate warns)
         const candidates = state.nodes   // a fork is a valid target too: looping back to it re-runs the whole parallel section
           .filter(n => (n.type === 'agent' || n.type === 'task' || n.type === 'parallel') && !(n.config && isReviewRole(n.config.agentType)))
@@ -7659,8 +7668,13 @@ function updateConfig() {
             n.type === 'parallel' ? 'Parallel fork: looping back here re-runs the whole section between the fork and its join.'
             : n.type === 'task' ? 'Task step: the work returns here with the gate\'s findings.'
             : 'Agent step (' + getAgentTypeName(n.config && n.config.agentType) + '): the work returns here with the gate\'s findings.' }));
-        if (candidates.length) {
-          H[H.length] = configSelect(`On "${escHtml(noLabel)}", route back to`, 'reviewLoopBackTo', currentTarget, candidates,
+        if (candidates.length && currentTarget === undefined) {
+          candidates.unshift({ value: '', label: 'Choose a step', tip: 'Not routed yet: choose the step that receives the work when this gate says no. Choosing one draws the No edge.' });
+        }
+        if (!candidates.length) {
+          H[H.length] = `<div class="config-field"><label>On "${escHtml(noLabel)}", route back to</label><p class="config-note route-back-hint">Connect a step into this gate first: the No branch sends work back to a step before the gate.</p></div>`;
+        } else {
+          H[H.length] = configSelect(`On "${escHtml(noLabel)}", route back to`, 'reviewLoopBackTo', currentTarget === undefined ? '' : currentTarget, candidates,
             'The step that receives the work when this gate says no. Re-points the gate\'s No edge; only non-review steps are offered, so a loop never sends work to another reviewer. A Verifier loop starts pointed at the nearest upstream step that changes the deliverable (an Implementer rather than the Tester it wraps), because a Tester cannot fix what the Verifier failed; when that step is one branch of a parallel group, it points at the fork so the whole section re-runs. A Skeptic loop stays on the step whose output it critiques.');
         }
       }

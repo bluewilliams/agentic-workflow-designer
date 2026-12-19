@@ -18990,12 +18990,14 @@ describe('Route back to: every gate with a No edge offers it, however the gate w
       else expect(tip).toContain('Agent step (' + win.getAgentTypeName(n.config.agentType) + ')');
     });
   });
-  it('should offer nothing on a decision that has no No edge yet', () => {
+  it('should offer Choose a step, not a borrowed route, on a decision that has no No edge yet', () => {
     resetState();
-    win.addNode('agent', 0, 0, 'Builder', { agentType:'coder', model:'opus-5', tools:['Read'], prompt:'', maxTurns:10 });
+    const b = win.addNode('agent', 0, 0, 'Builder', { agentType:'coder', model:'opus-5', tools:['Read'], prompt:'', maxTurns:10 });
     const d = win.addNode('decision', 300, 0, 'Fine?', { condition:'ok', yesLabel:'Yes', noLabel:'No', maxRevisions:3 });
+    win.addConnection(b.id, d.id);
     win.selectNode(d.id); win.updateConfig();
-    expect(routeSelect()).toBe(null);
+    expect(routeSelect().querySelector('.custom-select-trigger').textContent).toBe('Choose a step');
+    expect(win.state.connections.filter(c => c.from === d.id).length).toBe(0);
   });
   it('should carry a label tooltip that says what the dropdown does', () => {
     resetState();
@@ -19062,14 +19064,51 @@ describe('Route back to: every gate with a No edge offers it, however the gate w
     const edge = win.state.connections.find(c => c.from === planner.id && c.to === out.id);
     expect(edge.label + '|' + edge.fromPort).toBe('|right');
   });
-  it('one undo removes a drawn No edge, and the gate offers no Route back to again', () => {
+  it('one undo removes a drawn No edge, and the gate is back to Choose a step', () => {
     const { builder, gate } = paletteGate();
     draw(gate.id, 'bottom', builder.id);
     expect(win.state.connections.some(c => c.from === gate.id && c.label === 'No')).toBe(true);
     win.undo();
     expect(win.state.connections.some(c => c.from === gate.id)).toBe(false);
     win.selectNode(gate.id); win.updateConfig();
+    expect(routeSelect().querySelector('.custom-select-trigger').textContent).toBe('Choose a step');
+  });
+  it('a palette gate with a step before it offers Route back to before any No edge exists, and choosing a step draws the No edge from the bottom port', () => {
+    const { planner, builder, gate } = paletteGate('Passed', 'Needs revision');
+    win.selectNode(gate.id); win.updateConfig();
+    const cs = routeSelect();
+    expect(cs.closest('.config-field').querySelector('label').textContent).toBe('On "Needs revision", route back to');
+    expect(cs.querySelector('.custom-select-trigger').textContent).toBe('Choose a step');
+    expect(Array.from(cs.querySelectorAll('.custom-select-option')).map(o => o.textContent).join(',')).toBe('Choose a step,Planner,Builder');
+    const edgesBefore = win.state.connections.length;
+    cs.querySelector('.custom-select-option[data-value=""]').click();   // the placeholder does nothing
+    expect(win.state.connections.length).toBe(edgesBefore);
+    routeSelect().querySelector('.custom-select-option[data-value="' + builder.id + '"]').click();
+    const no = win.state.connections.filter(c => c.from === gate.id);
+    expect(no.map(c => c.to + '|' + c.label + '|' + c.fromPort).join(',')).toBe(builder.id + '|Needs revision|bottom');
+    expect(win.isReviseBackEdge(no[0])).toBe(true);
+    expect(routeSelect().querySelector('.custom-select-trigger').textContent).toBe('Builder');
+    expect(Array.from(routeSelect().querySelectorAll('.custom-select-option')).map(o => o.textContent).join(',')).toBe('Planner,Builder');   // routed: no placeholder
+    routeSelect().querySelector('.custom-select-option[data-value="' + planner.id + '"]').click();   // re-points the same edge
+    expect(win.state.connections.filter(c => c.from === gate.id).map(c => c.to).join(',')).toBe(planner.id);
+    win.undo(); win.undo();
+    expect(win.state.connections.some(c => c.from === gate.id)).toBe(false);   // one undo step per choice
+  });
+  it('a gate with no step before it shows a hint instead of the dropdown', () => {
+    resetState();
+    const gate = win.addNode('decision', 0, 0, 'Lonely?', {});
+    win.selectNode(gate.id); win.updateConfig();
     expect(routeSelect()).toBe(null);
+    expect(win.document.querySelector('#configFields .route-back-hint').textContent).toBe('Connect a step into this gate first: the No branch sends work back to a step before the gate.');
+  });
+  it('choosing a route for a gate without a No edge refuses a step that is not before it', () => {
+    const { gate, out } = paletteGate();
+    const later = win.addNode('agent', 900, 200, 'Later', { agentType: 'coder' });
+    win.addConnection(gate.id, out.id); win.addConnection(out.id, later.id);
+    win.setReviewLoopBackTarget(gate.id, later.id);
+    win.setReviewLoopBackTarget(gate.id, gate.id);
+    win.setReviewLoopBackTarget(gate.id, '');
+    expect(win.state.connections.filter(c => c.from === gate.id).map(c => c.to).join(',')).toBe(out.id);
   });
   it('while a connection from a gate\'s bottom port is pending, the guide line leaves from that port', () => {
     const { gate } = paletteGate();
